@@ -326,6 +326,18 @@ def test_file_deleted_while_being_read_leaves_nothing(client, monkeypatch):
     assert store.load_passages(db.course_key(course)) == []
 
 
+@pytest.mark.parametrize("quote, found", [
+    ("the two sets are disjoint", True), ("**applies only when** the two _sets are disjoint_.", True),
+    ("not on this page at all", False), ("", False),
+])
+def test_quote_is_highlighted_on_the_page(client, ann, quote, found):
+    url = f"/courses/{ann['course_id']}/documents/{ann['document_id']}/pages/1"
+    plain = client.get(url, headers=as_user(ANN)).content
+    marked = client.get(url, headers=as_user(ANN), params={"quote": quote})
+    assert marked.status_code == 200
+    assert (marked.content != plain) is found
+
+
 # ── Studying ────────────────────────────────────────────────────────────────
 
 def test_quiz_job(client, ann, monkeypatch):

@@ -149,9 +149,33 @@ The error rate of the generated questions has not been measured yet. Tables name
 
 ---
 
+## Web app
+
+A React app for the API, in `web/`: Today, practice, Plan, Chat and Notes. The cited page opens beside each answer with the quote highlighted. It will replace the Streamlit app.
+
+To try it with invented notes, without accounts or keys, run each of these in its own terminal:
+
+```bash
+cd coursenotes-rag
+pip install -r requirements-api.txt
+python dev_server.py
+```
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173 and sign in with any password. `dev_server.py` is for your own computer only.
+
+To use real accounts, start the API and worker (below) and copy `web/.env.example` to `web/.env.local`. `npm test` runs the tests and `npm run build` makes the files to host.
+
+---
+
 ## API
 
-An HTTP API with accounts, for the React interface to come. The Streamlit app doesn't use it, and neither shows the other's courses.
+An HTTP API with accounts, used by the web app. The Streamlit app doesn't use it, and neither shows the other's courses.
 
 - **Accounts:** Supabase Auth signs users in, and the API checks each token. The project must use signing keys (ES256 or RS256), not the legacy shared secret.
 - **Separation:** every course has an owner, and someone else's course is a 404. `tests/test_api.py` tries every route as another user.

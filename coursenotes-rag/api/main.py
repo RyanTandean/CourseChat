@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
@@ -251,8 +251,21 @@ def delete_document(document_id: str, course: Course, user: User):
     db.delete_document(user, course["id"], document)
 
 
+def _find_quote(page, quote: str) -> list:
+    """Areas of the page to highlight. Notes are stored as markdown, so if the whole
+    quote is not found, look for the longer pieces between formatting marks."""
+    if not quote.strip():
+        return []
+    pieces = [p.strip() for p in re.split(r"[*_`#\n]|<br>|\\[()\[\]]", quote)]
+    return page.search_for(quote, quads=True) or [
+        area for p in pieces if len(p) >= 15 for area in page.search_for(p, quads=True)
+    ]
+
+
 @app.get("/courses/{course_id}/documents/{document_id}/pages/{page}")
-def page_image(document_id: str, page: int, course: Course, user: User):
+def page_image(document_id: str, page: int, course: Course, user: User,
+               quote: Annotated[str, Query(max_length=1000)] = ""):
+    """The page as a picture, with the quote highlighted where it can be found."""
     import fitz
 
     document = found(db.get_document(user, course["id"], document_id), "File")
@@ -264,7 +277,10 @@ def page_image(document_id: str, page: int, course: Course, user: User):
         log.exception("Could not fetch a stored PDF")
         raise HTTPException(502, "Could not load the page. Try again.") from e
     with fitz.open(stream=content, filetype="pdf") as pdf:
-        image = pdf[page - 1].get_pixmap(matrix=fitz.Matrix(1.5, 1.5)).tobytes("png")
+        sheet = pdf[page - 1]
+        for area in _find_quote(sheet, quote):
+            sheet.add_highlight_annot(area)
+        image = sheet.get_pixmap(matrix=fitz.Matrix(1.5, 1.5)).tobytes("png")
     return Response(image, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
