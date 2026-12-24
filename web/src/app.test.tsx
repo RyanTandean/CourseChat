@@ -3,7 +3,8 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, supabase } from './api'
+import { api, supabase, type Word } from './api'
+import { boxes, locate, selectedWords } from './marks'
 import { parse } from './router'
 import { Chat } from './screens/Chat'
 import { upTo } from './screens/Plan'
@@ -143,6 +144,38 @@ describe('chat', () => {
     await screen.findByRole('alert')
     await waitFor(() => expect(box.value).toBe('What is a series?'))
     expect(requests.filter((r) => r.method === 'POST')).toHaveLength(1)
+  })
+})
+
+describe('marks', () => {
+  const words = 'a set is a set and a set'.split(' ').map((w, i): Word => [w, (i % 4) / 4, i < 4 ? 0.1 : 0.2, (i % 4) / 4 + 0.2, i < 4 ? 0.15 : 0.25])
+
+  it('finds repeated words where they were marked', () => {
+    expect(locate(words, 'a set', 0)).toEqual([0, 1])
+    expect(locate(words, 'a set', 4)).toEqual([3, 4])
+    expect(locate(words, 'a set', 99)).toEqual([6, 7])
+  })
+  it('reports words that are gone, instead of guessing', () => {
+    expect(locate(words, 'a group', 0)).toBeNull()
+    expect(locate([], 'a set', 0)).toBeNull()
+  })
+  it('draws one box per line', () => {
+    const [first, second, ...rest] = boxes(words, [2, 5])
+    expect(rest).toEqual([])
+    expect([first!.left, first!.width]).toEqual([0.5, expect.closeTo(0.45)])
+    expect([second!.left, second!.width]).toEqual([0, expect.closeTo(0.45)])
+  })
+  it('selects whole words, but not ones only touched at the edge', () => {
+    document.body.innerHTML = '<div id="l"><span data-word="0">one </span><span data-word="1">two </span><span data-word="2">three </span></div>'
+    const layer = document.getElementById('l')!
+    const text = (i: number) => layer.children[i]!.firstChild!
+    const select = (a: Node, from: number, b: Node, to: number) => window.getSelection()!.setBaseAndExtent(a, from, b, to)
+    select(text(0), 1, text(1), 2)
+    expect(selectedWords(layer)).toEqual([0, 1])
+    select(text(0), 3, text(2), 0)
+    expect(selectedWords(layer)).toEqual([1, 1])
+    window.getSelection()!.removeAllRanges()
+    expect(selectedWords(layer)).toBeNull()
   })
 })
 

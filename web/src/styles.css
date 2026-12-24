@@ -25,7 +25,7 @@ h1, h2 { font-family: 'Source Serif 4 Variable', Georgia, serif; font-weight: 60
 h1 { font-size: 1.75rem; }
 h2 { font-size: 1.25rem; margin-top: 2rem; }
 h3 { font-size: 1.0625rem; font-weight: 600; }
-h1:focus, h2:focus, main:focus { outline: none; } /* focused by script, not by tabbing */
+h1:focus, h2:focus, main:focus, .page-view:focus { outline: none; } /* focused by script, not by tabbing */
 ul, ol { list-style: none; }
 a { color: var(--green); text-underline-offset: 0.2em; }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
@@ -140,8 +140,34 @@ blockquote { padding-left: 0.9rem; border-left: 3px solid var(--green); }
 .beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.5rem; align-items: start; }
 .beside > div { min-width: 0; }
 .page-view { position: sticky; top: 1rem; max-height: calc(100svh - 2rem); overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--sheet); }
-.page-view header { position: sticky; top: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; align-items: center; padding: 0.6rem 0.9rem; background: var(--sheet); border-bottom: 1px solid var(--line); font-size: 0.9375rem; }
-.page-view img { display: block; width: 100%; background: #fff; }
+.page-view header { position: sticky; z-index: 1; top: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; align-items: center; padding: 0.6rem 0.9rem; background: var(--sheet); border-bottom: 1px solid var(--line); font-size: 0.9375rem; }
+.sheet { position: relative; container-type: inline-size; }
+.sheet img { display: block; width: 100%; background: #fff; }
+.words span { position: absolute; overflow: hidden; color: transparent; line-height: 1.25; white-space: pre; cursor: text; }
+.words.settled ::selection { background: transparent; }
+.words:not(.settled) ::selection { background: rgb(31 107 87 / 0.3); color: transparent; }
+/* The page is white in dark mode too. Each kind differs by more than its colour. */
+.area { position: absolute; scroll-margin-top: 6rem; mix-blend-mode: multiply; }
+.area.selected { background: #cfe6dc; }
+.area.important { background: #ffd98a; }
+.area.confusing { background: #cfe0ff; border-bottom: 2px dashed #2f5fc4; }
+.area.excluded { background: linear-gradient(transparent 46%, #6b6b6b 46% 54%, transparent 54%), #e3e3e3; }
+.mark-form { position: sticky; bottom: 0; max-width: none; gap: 0.75rem; padding: 0.9rem; background: var(--sheet); border-top: 1px solid var(--line); box-shadow: 0 -6px 16px rgb(0 0 0 / 0.12); }
+.mark-form fieldset { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
+.mark-form fieldset label { display: flex; align-items: center; gap: 0.45rem; font-weight: 400; min-height: 1.75rem; }
+.selected-quote { font-family: 'Source Serif 4 Variable', Georgia, serif; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.page-marks { padding: 0.9rem; border-top: 1px solid var(--line); }
+.page-marks > .actions { justify-content: space-between; }
+.page-marks li { padding: 0.75rem 0; border-top: 1px solid var(--line); }
+.page-marks > * + * { margin-top: 0.6rem; }
+.page-marks li .quiet { padding-left: 0; }
+.tag { font-size: 0.9375rem; font-weight: 600; }
+.tag::before { content: ''; display: inline-block; width: 0.75em; height: 0.75em; margin-right: 0.45em; border-radius: 2px; border: 1px solid var(--control); }
+.tag.important::before { background: #ffd98a; }
+.tag.confusing::before { background: #cfe0ff; }
+.tag.excluded::before { background: #a5a5a5; }
+.comment { margin-top: 0.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rows.marks blockquote { overflow-wrap: anywhere; }
 .page-view .loading, .page-view .notice { margin: 1rem; }
 
 /* Plan */
@@ -175,7 +201,7 @@ blockquote { padding-left: 0.9rem; border-left: 3px solid var(--green); }
 
 @media (max-width: 52rem) {
   .beside { grid-template-columns: minmax(0, 1fr); }
-  .page-view { position: static; max-height: none; }
+  .page-view { position: static; max-height: none; overflow: visible; }
   .sections > li { grid-template-columns: 1fr 1fr; }
   .sections .name { grid-column: 1 / -1; }
   .sections .level { grid-column: 1 / -1; }

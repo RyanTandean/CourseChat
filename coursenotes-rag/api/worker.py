@@ -11,6 +11,7 @@ from api import db
 from rag.storage import bucket
 from rag.study import quiz, store
 from rag.study.llm import LLMError
+from rag.study.marks import in_section
 from rag.study.sections import missing_sections, section_passages
 
 log = logging.getLogger("worker")
@@ -48,7 +49,10 @@ def build_quiz(job: dict) -> dict:
     if section is None:
         return {"cancelled": True}
     existing = [q for q in store.list_questions(key) if q["section_id"] == section["id"]]
-    result = quiz.build_quiz(section_passages(store.load_passages(key), section), existing)
+    result = quiz.build_quiz(
+        section_passages(store.load_passages(key), section), existing,
+        in_section(store.list_annotations(key), section),
+    )
     store.add_questions(section["id"], result.questions)
     return {"added": len(result.questions), "dropped": result.dropped}
 

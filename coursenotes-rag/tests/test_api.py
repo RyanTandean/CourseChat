@@ -112,10 +112,11 @@ def ann(client):
     }])
     [question] = store.list_questions(key)
     attempt = store.record_attempt(question["id"], "equal", 0, "")
+    mark = store.add_annotation(key, "notes.pdf", 1, "confusing", "two sets", 7, "Why?")
     db.add_messages(ANN, course, "Hi", "Hello", [])
     return {
         "course_id": course, "document_id": added["document"]["id"], "job_id": added["job_id"],
-        "section_id": section["id"], "question_id": question["id"], "attempt_id": attempt, "page": 1,
+        "section_id": section["id"], "question_id": question["id"], "attempt_id": attempt, "page": 1, "mark_id": mark,
     }
 
 
@@ -126,6 +127,8 @@ BODIES = {
     "/courses": {"json": {"name": "x"}}, "/courses/{course_id}": {"json": {"name": "stolen"}},
     "/courses/{course_id}/sections/{section_id}": {"json": {"title": "stolen"}},
     "/courses/{course_id}/questions/{question_id}/attempts": {"json": {"response": "equal"}},
+    "/courses/{course_id}/documents/{document_id}/marks": {"json": {"page": 1, "kind": "important"}},
+    "/courses/{course_id}/marks/{mark_id}": {"json": {"kind": "important", "comment": "stolen"}},
     "/courses/{course_id}/chat": {"json": {"message": "hi"}},
     "/courses/{course_id}/documents": {"files": {"file": ("x.pdf", pdf("other"), "application/pdf")}},
 }
@@ -172,7 +175,7 @@ def test_lists_and_exports_contain_only_your_own(client, ann):
     assert client.get("/me/export", headers=as_user(BEN)).json() == {"courses": []}
     [course] = client.get("/me/export", headers=as_user(ANN)).json()["courses"]
     assert all(len(course[k]) == n for k, n in
-               {"documents": 1, "sections": 1, "questions": 1, "attempts": 1, "messages": 2}.items())
+               {"documents": 1, "sections": 1, "marks": 1, "questions": 1, "attempts": 1, "messages": 2}.items())
 
 
 def test_same_course_and_file_names_do_not_collide(client, ann, files):
@@ -227,7 +230,7 @@ def test_deleting_a_file_deletes_everything_from_it(client, ann, files):
     assert client.delete(url, headers=as_user(ANN)).status_code == 204
     key = db.course_key(ann["course_id"])
     assert files == {}
-    assert store.load_passages(key) == store.list_sections(key) == store.list_attempts(key) == []
+    assert store.load_passages(key) == store.list_sections(key) == store.list_attempts(key) == store.list_annotations(key) == []
 
 
 def test_deleting_an_account_leaves_nothing(client, ann, files, monkeypatch):
@@ -338,12 +341,70 @@ def test_quote_is_highlighted_on_the_page(client, ann, quote, found):
     assert (marked.content != plain) is found
 
 
+# ── Marks ───────────────────────────────────────────────────────────────────
+
+def test_marking_a_page(client, ann):
+    base, ann_ = f"/courses/{ann['course_id']}", as_user(ANN)
+    url = f"{base}/documents/{ann['document_id']}/marks"
+    new = {"page": 1, "quote": "are disjoint.", "position": 9, "kind": "important", "comment": " Key! "}
+    added = client.post(url, headers=ann_, json=new).json()["id"]
+    assert client.patch(f"{base}/marks/{added}", headers=ann_, json={"kind": "excluded", "comment": ""}).status_code == 204
+    [old, mark] = client.get(f"{base}/marks", headers=ann_).json()
+    assert (mark["quote"], mark["kind"], mark["comment"], mark["source"]) == ("are disjoint.", "excluded", "", "notes.pdf")
+    assert client.delete(f"{base}/marks/{old['id']}", headers=ann_).status_code == 204
+    assert len(client.get(f"{base}/marks", headers=ann_).json()) == 1
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"page": 2}, 404), ({"kind": "boring"}, 422), ({"comment": "x" * 1001}, 422), ({"position": -1}, 422),
+])
+def test_bad_marks_are_refused(client, ann, change, code):
+    url = f"/courses/{ann['course_id']}/documents/{ann['document_id']}/marks"
+    assert client.post(url, headers=as_user(ANN), json={"page": 1, "kind": "important", **change}).status_code == code
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_words_line_up_with_the_picture(client, rotation):
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Hello there")
+    page.set_rotation(rotation)
+    course = add_course(client, ANN)
+    document = upload(client, ANN, course, content=doc.tobytes()).json()["document"]["id"]
+    url = f"/courses/{course}/documents/{document}/pages/1"
+    data = client.get(f"{url}/words", headers=as_user(ANN)).json()
+    assert [w[0] for w in data["words"]] == ["Hello", "there"]
+    picture = fitz.Pixmap(client.get(url, headers=as_user(ANN)).content)
+    assert data["ratio"] == pytest.approx(picture.height / picture.width, abs=0.01)
+    # every dark pixel must be inside one of the words' boxes
+    boxes = [w[1:] for w in data["words"]]
+    dark = [(x / picture.width, y / picture.height) for x in range(picture.width)
+            for y in range(picture.height) if picture.pixel(x, y)[0] < 100]
+    assert dark
+    assert all(any(a - .005 <= x <= c + .005 and b - .005 <= y <= d + .005 for a, b, c, d in boxes) for x, y in dark)
+
+
+def test_chat_sees_marks_on_the_pages_it_reads(client, ann, monkeypatch):
+    from rag import retriever
+    page = SimpleNamespace(metadata={"source": "notes.pdf", "page": 1}, page_content=TEXT)
+    other = SimpleNamespace(metadata={"source": "notes.pdf", "page": 2}, page_content="Unmarked.")
+    monkeypatch.setattr(retriever, "PGVector", lambda **_: SimpleNamespace(similarity_search=lambda q, k: [page, page, other]))
+    monkeypatch.setattr(retriever, "ChatGroq", MagicMock())
+    monkeypatch.setattr(retriever, "create_agent", lambda model, tools, system_prompt: tools)
+    chat._agent.cache_clear()
+    [search] = chat._agent(db.course_key(ann["course_id"]), "MATH239")
+    text_, documents = search.func("sums")
+    chat._agent.cache_clear()
+    assert text_.count('confusing: "two sets" (comment: Why?)') == 1
+    assert len(documents) == 3
+
+
 # ── Studying ────────────────────────────────────────────────────────────────
 
 def test_quiz_job(client, ann, monkeypatch):
     new = {"kind": "short_answer", "question": "Why?", "options": [], "answer": "So.",
            "explanation": "e", "page": 1, "quote": TEXT}
-    monkeypatch.setattr(quiz, "build_quiz", lambda passages, existing: quiz.QuizResult([new], ["bad"]))
+    monkeypatch.setattr(quiz, "build_quiz", lambda passages, existing, marks: quiz.QuizResult([new], ["bad"]))
     base = f"/courses/{ann['course_id']}"
     job = client.post(f"{base}/sections/{ann['section_id']}/quiz", headers=as_user(ANN)).json()["job_id"]
     worker.run_next()

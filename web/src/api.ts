@@ -29,6 +29,12 @@ export interface Result {
   id: number; score: number; feedback: string; answer: string; explanation: string
   source: string; page: number; quote: string
 }
+export type MarkKind = 'important' | 'confusing' | 'excluded'
+export interface Mark {
+  id: number; source: string; page: number; quote: string; position: number; kind: MarkKind; comment: string
+}
+/** A word, then its left, top, right and bottom edges as fractions of the page. */
+export type Word = [string, number, number, number, number]
 export interface Source { source: string; page: number; section: string; excerpt: string }
 export interface Message { role: 'user' | 'assistant'; content: string; sources: Source[] }
 export interface Job {
@@ -88,6 +94,16 @@ export const api = {
   deleteDocument: (id: string, document: string) => done('DELETE', `/courses/${id}/documents/${document}`),
   page: async (id: string, document: string, page: number, quote: string) =>
     (await send('GET', `/courses/${id}/documents/${document}/pages/${page}?${new URLSearchParams({ quote })}`)).blob(),
+
+  words: (id: string, document: string, page: number) =>
+    json<{ ratio: number; words: Word[] }>('GET', `/courses/${id}/documents/${document}/pages/${page}/words`),
+
+  marks: (id: string) => json<Mark[]>('GET', `/courses/${id}/marks`),
+  addMark: (id: string, document: string, mark: Omit<Mark, 'id' | 'source'>) =>
+    done('POST', `/courses/${id}/documents/${document}/marks`, mark),
+  changeMark: (id: string, mark: number, change: Pick<Mark, 'kind' | 'comment'>) =>
+    done('PATCH', `/courses/${id}/marks/${mark}`, change),
+  deleteMark: (id: string, mark: number) => done('DELETE', `/courses/${id}/marks/${mark}`),
 
   today: (id: string) => json<Today>('GET', `/courses/${id}/today`),
   plan: (id: string) => json<Plan>('GET', `/courses/${id}/plan`),

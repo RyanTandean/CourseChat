@@ -6,6 +6,8 @@ Coverage (you marked it) and mastery (your answers show it) are never mixed.
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
+from rag.study.marks import in_section, is_excluded
+
 RECENT = 5             # attempts that count towards mastery
 SESSION_SIZE = 10
 MINUTES_PER_QUESTION = 1.5
@@ -45,13 +47,17 @@ def mastery(attempts: list[dict]) -> str:
 
 
 def recommend(sections: list[dict], questions: list[dict], attempts: list[dict],
-              today: date) -> tuple[list[Row], list[Row]]:
+              today: date, marks=()) -> tuple[list[Row], list[Row]]:
     """Return (study now, not now). Each section appears exactly once."""
     now_rows, later = [], []
     for section in sections:
-        own = [q for q in questions if q["section_id"] == section["id"]]
+        nearby = in_section(marks, section) if marks else []
+        own = [
+            q for q in questions if q["section_id"] == section["id"]
+            and not (nearby and is_excluded(q["source"], q["page"], q["quote"], nearby))
+        ]
         history = [a for a in attempts if a["section_id"] == section["id"]]
-        row = _place(section, own, history, today)
+        row = _place(section, own, history, today, nearby)
         (now_rows if row.kind in ORDER else later).append(row)
     now_rows.sort(key=lambda r: ORDER.index(r.kind))
     return now_rows, later
@@ -60,7 +66,7 @@ def recommend(sections: list[dict], questions: list[dict], attempts: list[dict],
 ORDER = ("due", "weak", "untested", "flagged")
 
 
-def _place(section, own, history, today) -> Row:
+def _place(section, own, history, today, marks) -> Row:
     last = {a["question_id"]: a for a in history}
     all_ids = [q["id"] for q in own]
 
@@ -94,6 +100,17 @@ def _place(section, own, history, today) -> Row:
         return Row(section, "untested", f"You covered this {day}, but haven't been tested", fresh)
     if section["flag"] and not practised_today:
         return Row(section, "flagged", f"You marked this {section['flag']}", fresh)
+
+    # a mark counts until the section is next practised, then the normal schedule takes over
+    new = [
+        m for m in marks if m["kind"] != "excluded"
+        and (not history or m["created_at"] > history[-1]["created_at"])
+    ]
+    if new and not practised_today:
+        mark = min(new, key=lambda m: m["kind"] != "confusing")
+        pages = {m["page"] for m in new}
+        fresh.sort(key=lambda i: next(q["page"] for q in own if q["id"] == i) not in pages)
+        return Row(section, "flagged", f"You marked part of page {mark['page']} as {mark['kind']}", fresh)
 
     dates = [q["due"] for q in own if q["id"] in last and q["due"]]
     reason = f"Next review on {_short_date(local_day(min(dates)))}" if dates else "Nothing due"

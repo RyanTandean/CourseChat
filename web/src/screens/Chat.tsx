@@ -79,7 +79,7 @@ export function Chat({ course }: { course: Course }) {
         </form>
         <div ref={end} />
       </div>
-      {open && document && <PageView course={course.id} document={document} page={open.page} quote={open.excerpt} onClose={() => setOpen(null)} />}
+      {open && document && <PageView key={`${open.source} ${open.page}`} course={course.id} document={document} page={open.page} quote={open.excerpt} onClose={() => setOpen(null)} />}
     </div>
   )
 }

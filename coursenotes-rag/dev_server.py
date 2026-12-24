@@ -35,6 +35,7 @@ from sqlalchemy import create_engine, insert, select
 
 from api import chat, db, main, worker
 from rag.study import grading, quiz, store
+from rag.study.marks import is_excluded
 from rag.study.sections import build_sections
 
 SAMPLE_EMAIL = "sample@example.com"
@@ -165,7 +166,7 @@ def read_pdf(path, collection_name, original_filename, use_vision=False, store_p
             ))
 
 
-def sample_quiz(passages, existing):
+def sample_quiz(passages, existing, marks=()):
     """Fill-in-the-blank questions made from the notes' own sentences."""
     time.sleep(2)  # long enough to see the progress message
     asked = {q["quote"] for q in existing}
@@ -185,6 +186,7 @@ def sample_quiz(passages, existing):
                 "options": choices, "answer": answer, "explanation": "This is the sentence from your notes.",
                 "page": p["page"], "quote": sentence,
             })
+    made = [q for q in made if not any(is_excluded(m["source"], q["page"], q["quote"], [m]) for m in marks)]
     return quiz.QuizResult(made, [])
 
 
@@ -244,6 +246,8 @@ def add_sample_course(email: str) -> None:
         store.add_questions(sections[title]["id"], [
             dict(zip(("kind", "question", "options", "answer", "explanation", "page", "quote"), item)) for item in items
         ])
+    store.add_annotation(key, name, 5, "confusing", "The Sum Lemma applies only when the two sets are disjoint.", 1,
+                         "Why does it matter if they overlap?", now=now - timedelta(hours=2))
     for q in store.list_questions(key):
         if q["section_id"] == sections["Counting with sets"]["id"]:
             store.record_attempt(q["id"], q["answer"], 1, "", now=now - timedelta(days=6))

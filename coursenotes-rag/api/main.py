@@ -7,13 +7,14 @@ import hashlib
 import logging
 import os
 import re
+from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from api import chat, db, settings
 from api.auth import current_user
@@ -80,6 +81,7 @@ def public(row: dict, *fields: str) -> dict:
 COURSE = ("id", "name", "created_at")
 DOCUMENT = ("id", "filename", "pages", "status", "error", "created_at")
 SECTION = ("id", "source", "title", "start_page", "end_page", "coverage", "flag")
+MARK = ("id", "source", "page", "quote", "position", "kind", "comment", "created_at")
 JOB = ("id", "kind", "status", "result", "error")
 
 
@@ -101,6 +103,7 @@ def export(user: User):
             "exam_date": store.get_exam_date(key),
             "documents": [public(d, *DOCUMENT) for d in db.list_documents(user, course["id"])],
             "sections": [public(s, *SECTION) for s in store.list_sections(key)],
+            "marks": [public(m, *MARK) for m in store.list_annotations(key)],
             "questions": [
                 public(q, "id", "section_id", "kind", "question", "options", "answer",
                        "explanation", "source", "page", "quote", "due")
@@ -251,6 +254,43 @@ def delete_document(document_id: str, course: Course, user: User):
     db.delete_document(user, course["id"], document)
 
 
+@app.get("/courses/{course_id}/documents/{document_id}/pages/{page}/words")
+def page_words(document_id: str, page: int, course: Course, user: User):
+    """Each word on the page and where it is, as fractions of the page's size, so that
+    the website can lay selectable text over the picture."""
+    with _open_page(user, course, document_id, page) as sheet:
+        width, height = sheet.rect.width, sheet.rect.height
+        words = []
+        for x0, y0, x1, y1, word, *_ in sheet.get_text("words"):
+            box = _rect(x0, y0, x1, y1) * sheet.rotation_matrix  # words ignore page rotation
+            words.append([word, *(round(v, 5) for v in (
+                box.x0 / width, box.y0 / height, box.x1 / width, box.y1 / height
+            ))])
+    return {"ratio": height / width, "words": words}
+
+
+def _rect(*corners):
+    import fitz
+
+    return fitz.Rect(*corners)
+
+
+@contextmanager
+def _open_page(user: str, course: dict, document_id: str, page: int):
+    import fitz
+
+    document = found(db.get_document(user, course["id"], document_id), "File")
+    if not 1 <= page <= document["pages"]:
+        raise HTTPException(404, "Page not found.")
+    try:
+        content = bucket().download(db.storage_path(user, document["id"]))
+    except Exception as e:
+        log.exception("Could not fetch a stored PDF")
+        raise HTTPException(502, "Could not load the page. Try again.") from e
+    with fitz.open(stream=content, filetype="pdf") as pdf:
+        yield pdf[page - 1]
+
+
 def _find_quote(page, quote: str) -> list:
     """Areas of the page to highlight. Notes are stored as markdown, so if the whole
     quote is not found, look for the longer pieces between formatting marks."""
@@ -268,16 +308,7 @@ def page_image(document_id: str, page: int, course: Course, user: User,
     """The page as a picture, with the quote highlighted where it can be found."""
     import fitz
 
-    document = found(db.get_document(user, course["id"], document_id), "File")
-    if not 1 <= page <= document["pages"]:
-        raise HTTPException(404, "Page not found.")
-    try:
-        content = bucket().download(db.storage_path(user, document["id"]))
-    except Exception as e:
-        log.exception("Could not fetch a stored PDF")
-        raise HTTPException(502, "Could not load the page. Try again.") from e
-    with fitz.open(stream=content, filetype="pdf") as pdf:
-        sheet = pdf[page - 1]
+    with _open_page(user, course, document_id, page) as sheet:
         for area in _find_quote(sheet, quote):
             sheet.add_highlight_annot(area)
         image = sheet.get_pixmap(matrix=fitz.Matrix(1.5, 1.5)).tobytes("png")
@@ -287,6 +318,56 @@ def page_image(document_id: str, page: int, course: Course, user: User,
 @app.get("/courses/{course_id}/jobs/{job_id}")
 def get_job(job_id: str, course: Course, user: User):
     return public(found(db.get_job(user, course["id"], job_id), "Job"), *JOB)
+
+
+# ── Marks ────────────────────────────────────────────────────────────────────
+
+Kind = Literal["important", "confusing", "excluded"]
+Comment = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+
+
+class NewMark(BaseModel):
+    page: int
+    quote: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3000)] = ""
+    position: Annotated[int, Field(ge=0, le=1_000_000)] = 0
+    kind: Kind
+    comment: Comment = ""
+
+
+class MarkChange(BaseModel):
+    kind: Kind
+    comment: Comment
+
+
+@app.get("/courses/{course_id}/marks")
+def list_marks(course: Course):
+    return [public(m, *MARK) for m in store.list_annotations(course["key"])]
+
+
+@app.post("/courses/{course_id}/documents/{document_id}/marks", status_code=201)
+def add_mark(document_id: str, body: NewMark, course: Course, user: User):
+    """Mark some words on a page, or the whole page if there is no quote."""
+    document = found(db.get_document(user, course["id"], document_id), "File")
+    if not 1 <= body.page <= document["pages"]:
+        raise HTTPException(404, "Page not found.")
+    if len(store.list_annotations(course["key"])) >= settings.MAX_MARKS:
+        raise HTTPException(409, f"You can have up to {settings.MAX_MARKS} marks in a course.")
+    return {"id": store.add_annotation(
+        course["key"], document["filename"], body.page, body.kind,
+        body.quote, body.position, body.comment,
+    )}
+
+
+@app.patch("/courses/{course_id}/marks/{mark_id}", status_code=204)
+def change_mark(mark_id: int, body: MarkChange, course: Course):
+    if not store.update_annotation(course["key"], mark_id, kind=body.kind, comment=body.comment):
+        raise HTTPException(404, "Mark not found.")
+
+
+@app.delete("/courses/{course_id}/marks/{mark_id}", status_code=204)
+def delete_mark(mark_id: int, course: Course):
+    if not store.delete_annotation(course["key"], mark_id):
+        raise HTTPException(404, "Mark not found.")
 
 
 # ── Studying ─────────────────────────────────────────────────────────────────
@@ -305,7 +386,8 @@ class Attempt(BaseModel):
 def today(course: Course):
     key = course["key"]
     now, later = progress.recommend(
-        store.list_sections(key), store.list_questions(key), store.list_attempts(key), date.today()
+        store.list_sections(key), store.list_questions(key), store.list_attempts(key), date.today(),
+        store.list_annotations(key),
     )
     ids = progress.session_ids(now)
 

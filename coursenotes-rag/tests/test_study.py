@@ -9,6 +9,7 @@ from sqlalchemy import insert
 
 from database import fresh_engine
 from rag.study import grading, llm, progress, quiz, schedule, store
+from rag.study.marks import is_excluded
 from rag.study.sections import build_sections, missing_sections, section_passages
 from rag.study.views import sections_up_to, table_changes
 
@@ -218,6 +219,62 @@ def test_malformed_grader_reply(monkeypatch):
     monkeypatch.setattr(grading, "complete_json", lambda prompt, limit: {"results": [{"id": 0, "grade": "great"}]})
     with pytest.raises(llm.LLMError):
         grading.grade({"kind": "short_answer", "question": "q", "answer": "a"}, "r", "page")
+
+
+# ── Marks ───────────────────────────────────────────────────────────────────
+
+def mark(kind, page=2, quote="", **more):
+    return {"source": "notes.pdf", "page": page, "kind": kind, "quote": quote, "comment": "", "created_at": NOW, **more}
+
+
+@pytest.mark.parametrize("marks, expected", [
+    ([], False),
+    ([mark("excluded")], True),
+    ([mark("excluded", page=1)], False),
+    ([mark("important")], False),
+    ([mark("excluded", quote="The Sum Lemma applies only when the two sets are disjoint, so")], True),
+    ([mark("excluded", quote="only when the two sets are")], True),
+    ([mark("excluded", quote="no element is counted twice")], False),
+    ([mark("excluded", quote="the two")], False),
+], ids=["none", "page", "other page", "other kind", "around", "inside", "elsewhere", "too short"])
+def test_what_counts_as_excluded(marks, expected):
+    assert is_excluded("notes.pdf", 2, "applies only when the two sets are disjoint", marks) is expected
+
+
+def test_new_questions_follow_marks(monkeypatch):
+    prompts = script_model(monkeypatch, [[draft(1)], [draft(2, page=3, quote="The Product Lemma says the series")]])
+    marks = [mark("excluded", quote="only when the two sets are disjoint"), mark("confusing", 3, "product of the two series"),
+             mark("excluded", 1)]
+    result = quiz.build_quiz(PASSAGES, [], marks, count=1)
+    assert [q["page"] for q in result.questions] == [3]
+    assert 'Prefer these parts: ["product of the two series"]' in prompts[0]
+    assert "[Page 1]" not in prompts[0]
+    assert "not on the exam" in prompts[1]
+
+
+def test_section_marked_as_not_on_the_exam_gives_a_clear_error():
+    with pytest.raises(llm.LLMError, match="not on the exam"):
+        quiz.build_quiz(PASSAGES[:1], [], [mark("excluded", 1)])
+
+
+def test_a_mark_recommends_its_section_until_practised(db):
+    add_course(count=3)
+    answer_all(1)
+    tomorrow = NOW + timedelta(days=1)
+    sections, questions, attempts = state()
+    questions[2]["page"] = 2
+    old, new = mark("important", created_at=NOW - timedelta(hours=1)), mark("confusing", created_at=tomorrow)
+    day = progress.local_day(tomorrow)
+    assert progress.recommend(sections, questions, attempts, day, [old])[0] == []
+    [row] = progress.recommend(sections, questions, attempts, day, [old, new])[0]
+    assert row.kind == "flagged" and row.reason == "You marked part of page 2 as confusing"
+    assert row.question_ids[0] == questions[2]["id"]
+
+
+def test_excluded_questions_are_not_asked(db):
+    add_course(count=1)
+    now, _ = progress.recommend(*state(), TODAY, [mark("excluded", 1)])
+    assert [r.question_ids for r in now] == [[]]
 
 
 # ── Scheduling ──────────────────────────────────────────────────────────────

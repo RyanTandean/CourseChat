@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from rag.study import schedule
+from rag.study.marks import KINDS
 
 load_dotenv()
 
@@ -68,6 +69,18 @@ attempts = Table(
     Column("feedback", Text, nullable=False),
     Column("overruled", Boolean, nullable=False, default=False),
     Column("card_before", JSON),                   # lets an overruled score be rescheduled
+    Column("created_at", DateTime, nullable=False),
+)
+annotations = Table(
+    "study_annotations", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("course", String, nullable=False, index=True),
+    Column("source", String, nullable=False),
+    Column("page", Integer, nullable=False),
+    Column("quote", Text, nullable=False),         # empty for a mark on the whole page
+    Column("position", Integer, nullable=False),   # which word on the page the quote starts at
+    Column("kind", String, nullable=False),        # important, confusing or excluded
+    Column("comment", Text, nullable=False),
     Column("created_at", DateTime, nullable=False),
 )
 
@@ -282,6 +295,45 @@ def _reschedule(conn, question_id, card, score, when, exam_date) -> None:
     conn.execute(update(questions).where(questions.c.id == question_id).values(card=card, due=due))
 
 
+# ── Annotations ──────────────────────────────────────────────────────────────
+
+def list_annotations(course: str) -> list[dict]:
+    return _rows(
+        select(annotations).where(annotations.c.course == course)
+        .order_by(annotations.c.source, annotations.c.page, annotations.c.position, annotations.c.id)
+    )
+
+
+def add_annotation(course: str, source: str, page: int, kind: str, quote: str = "",
+                   position: int = 0, comment: str = "", now: datetime | None = None) -> int:
+    if kind not in KINDS:
+        raise ValueError(f"Unknown mark: {kind}")
+    with engine().begin() as conn:
+        return conn.execute(insert(annotations).values(
+            course=course, source=source, page=page, quote=quote, position=position,
+            kind=kind, comment=comment, created_at=now or utcnow(),
+        )).inserted_primary_key[0]
+
+
+def update_annotation(course: str, annotation_id: int, **changes) -> bool:
+    """Change the kind or comment. Returns False if the course has no such mark."""
+    if changes.get("kind", KINDS[0]) not in KINDS:
+        raise ValueError(f"Unknown mark: {changes['kind']}")
+    with engine().begin() as conn:
+        return conn.execute(
+            update(annotations)
+            .where(annotations.c.id == annotation_id, annotations.c.course == course)
+            .values(**changes)
+        ).rowcount == 1
+
+
+def delete_annotation(course: str, annotation_id: int) -> bool:
+    with engine().begin() as conn:
+        return conn.execute(delete(annotations).where(
+            annotations.c.id == annotation_id, annotations.c.course == course
+        )).rowcount == 1
+
+
 def delete_study_data(course: str, source: str | None = None) -> None:
     """Delete everything stored for a course, or only for one of its files."""
     wanted = [sections.c.course == course]
@@ -293,5 +345,9 @@ def delete_study_data(course: str, source: str | None = None) -> None:
         conn.execute(delete(attempts).where(attempts.c.question_id.in_(question_ids)))
         conn.execute(delete(questions).where(questions.c.section_id.in_(section_ids)))
         conn.execute(delete(sections).where(*wanted))
+        conn.execute(delete(annotations).where(
+            annotations.c.course == course,
+            *([annotations.c.source == source] if source is not None else []),
+        ))
         if source is None:
             conn.execute(delete(courses).where(courses.c.course == course))

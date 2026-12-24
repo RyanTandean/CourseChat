@@ -151,7 +151,7 @@ The error rate of the generated questions has not been measured yet. Tables name
 
 ## Web app
 
-A React app for the API, in `web/`: Today, practice, Plan, Chat and Notes. The cited page opens beside each answer with the quote highlighted. It will replace the Streamlit app.
+A React app for the API, in `web/`: Today, practice, Plan, Chat and Notes. The cited page opens beside each answer with the quote highlighted. Select words on any page to mark them as important, confusing or not on the exam, with a comment. Marks steer recommendations and new questions, and chat sees the marks on pages it uses. It will replace the Streamlit app.
 
 To try it with invented notes, without accounts or keys, run each of these in its own terminal:
 
