@@ -234,7 +234,11 @@ def describe_page_images(page_text: str, fitz_page: fitz.Page, fitz_doc: fitz.Do
             # replace the FIRST remaining placeholder in the text with this description.
             # re.sub with count=1 replaces only the leftmost match, so processing
             # left-to-right correctly maps image[0]→placeholder[0], image[1]→placeholder[1].
-            enriched_text = re.sub(PLACEHOLDER_PATTERN, description, enriched_text, count=1)
+            # the replacement is a function because re.sub interprets backslashes in a
+            # replacement *string*: \sum raises "bad escape" and \frac becomes a form feed.
+            enriched_text = re.sub(
+                PLACEHOLDER_PATTERN, lambda _: description, enriched_text, count=1
+            )
 
         except Exception as e:
             # any failure (rate limit, bad image bytes, network error) is caught here.
