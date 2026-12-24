@@ -31,6 +31,7 @@ def saved(monkeypatch):
 def open_course():
     app = AppTest.from_file(APP, default_timeout=60)
     app.session_state["active_course"] = "MATH239"
+    app.session_state["view"] = "Chat"
     return app.run()
 
 

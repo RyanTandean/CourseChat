@@ -92,7 +92,16 @@ coursenotes-rag/
 │   ├── ingest.py           # PDF loading, vision enrichment, chunking, pgvector upsert
 │   ├── retriever.py        # Agent setup, retrieve_context tool, build_chain()
 │   ├── history.py          # Per-course conversation persistence + Supabase queries
-│   └── config.py           # Shared constants
+│   ├── config.py           # Shared constants
+│   └── study/              # Study loop
+│       ├── quiz.py         # Builds questions and checks each one
+│       ├── grading.py      # Grades answers
+│       ├── progress.py     # Mastery, recommendations and plan status
+│       ├── schedule.py     # Spaced review (FSRS)
+│       ├── sections.py     # Splits files into sections
+│       ├── store.py        # Database tables and queries
+│       ├── llm.py          # Model calls
+│       └── views.py        # Today, practice and Plan screens
 ├── data/
 │   ├── notes/              # Local PDF cache (gitignored, sourced from Supabase Storage)
 │   └── conversations/      # Per-course chat history JSON files (gitignored)
@@ -118,6 +127,17 @@ coursenotes-rag/
 | LLM            | `openai/gpt-oss-120b` (Groq)                | Free tier, fast inference, strong instruction following  |
 | Agent          | `langchain` `create_agent`                   | Tool-based retrieval with conditional calling            |
 | UI             | `streamlit`                                  | Chat primitives built in, fast to iterate                |
+
+---
+
+## Study loop
+
+- **Plan:** set an exam date and mark which sections you have covered.
+- **Today:** recommends what to study, with a reason for each section: due for review, weak, covered but untested, or marked by you.
+- **Questions** are written from one section at a time. Code checks that each supporting quote is on the cited page, then a second model request answers the question without seeing the answer. Questions that fail are redrafted once, then dropped.
+- **Grading:** multiple choice is graded by code and short answers by the model. "I disagree" overrules a grade, and "Bad question" removes a question.
+
+The error rate of the generated questions has not been measured yet. Tables named `study_*` are created in your database on first use. There are no accounts, so use this for yourself only. `DEMO_MODE=true` hides it.
 
 ---
 

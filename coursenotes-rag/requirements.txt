@@ -32,6 +32,9 @@ pymupdf4llm==1.27.2.3
 # LLM clients
 groq==0.37.1
 
+# Spaced repetition
+fsrs==6.3.4
+
 # Utilities
 python-dotenv==1.2.2
 supabase==2.15.2

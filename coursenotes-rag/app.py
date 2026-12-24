@@ -8,6 +8,7 @@ import os
 from rag.retriever import build_chain
 from rag.ingest import ingest_pdf, _supabase, STORAGE_BUCKET
 from rag.history import load_history, save_history, clear_history, list_courses, list_files, delete_file
+from rag.study import store as study_store, views as study_views
 import tempfile
 import re
 import fitz  # PyMuPDF — used to render PDF pages as images for the sources panel
@@ -247,8 +248,18 @@ def get_agent(course_name: str):
 def switch_course(course_name: str):
     st.session_state.active_course = course_name
 
+def forget_study_data(course_name: str, filename: str | None = None):
+    """Delete sections, questions and answers along with the notes they came from."""
+    study_views.forget_passages(course_name)
+    st.session_state.pop("practice", None)
+    try:
+        study_store.delete_study_data(course_name, filename)
+    except Exception as e:
+        print(f"[study] could not delete study data for {course_name}: {e}")
+
 def delete_course(course_name: str):
     clear_history(course_name)
+    forget_study_data(course_name)
     try:
         import psycopg
         conn = psycopg.connect(os.getenv("SUPABASE_DB_URL", ""))
@@ -339,6 +350,7 @@ with st.sidebar:
                         save_history(new_course, [])
                     if len(skipped) < len(uploaded_files):
                         st.success(f"Ready — {new_course} indexed.")
+                    study_views.forget_passages(new_course)
                     switch_course(new_course)
                     st.rerun()
 
@@ -386,6 +398,7 @@ with st.sidebar:
                     with col_x:
                         if not DEMO_MODE and st.button("✕", key=f"delfile_{fname}", help=f"Remove {fname}"):
                             delete_file(st.session_state.active_course, fname)
+                            forget_study_data(st.session_state.active_course, fname)
                             # evict cached agent — its db reference now points to
                             # a collection that no longer has this file's vectors
                             if st.session_state.active_course in st.session_state.agents:
@@ -398,7 +411,17 @@ with st.sidebar:
                 st.rerun()
 
 ####################### main panel ######################
-# Huge if else, if no course selected, show welcome screen, otherwise show chat
+# Today and Plan are the study loop (rag/study), Chat is the original assistant.
+# The public demo only gets Chat: visitors share one course, so they would overwrite
+# each other's answers and use up the model quota.
+view = "Chat"
+if st.session_state.active_course and not DEMO_MODE:
+    view = st.segmented_control(
+        "View", ["Today", "Plan", "Chat"], default="Today", required=True,
+        key="view", label_visibility="collapsed"
+    )
+
+# if no course selected, show welcome screen, otherwise show the chosen view
 if st.session_state.active_course is None:
     st.markdown("""
     <div class='welcome-container'>
@@ -406,6 +429,8 @@ if st.session_state.active_course is None:
         <p class='welcome-sub'>Select a course from the sidebar or add a new one to get started.</p>
     </div>
     """, unsafe_allow_html=True)
+elif view != "Chat":
+    study_views.render(st.session_state.active_course, view, normalise_latex, render_pdf_page)
 else:
     course = st.session_state.active_course
     history = load_history(course)
