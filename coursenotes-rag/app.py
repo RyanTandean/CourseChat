@@ -227,7 +227,7 @@ def get_agent(course_name: str):
     instantly. The cache lives for the duration of the browser session and is cleared
     on page refresh.
 
-    Returns None if build_chain() fails (corrupted ChromaDB, embedding model
+    Returns (None, None) if build_chain() fails (corrupted ChromaDB, embedding model
     download failure, missing API key, etc.) — callers must check for None.
     """
     if course_name not in st.session_state.agents:
@@ -239,9 +239,9 @@ def get_agent(course_name: str):
             #   - ChromaDB files are corrupted or locked
             #   - HuggingFace embedding model fails to download (no internet, cache issue)
             #   - GROQ_API_KEY is missing from .env
-            # return None so the caller can show a user-facing error instead of crashing
+            # return (None, None) so the caller can still unpack two values and show a user-facing error instead of crashing
             st.error(f"Could not load {course_name}. Check that the course is indexed and your API key is set. Details: {e}")
-            return None
+            return None, None
     return st.session_state.agents[course_name]
 
 def switch_course(course_name: str):
@@ -482,11 +482,12 @@ else:
         agent_messages = [
             {"role": msg["role"], "content": msg["content"]}
             for msg in windowed_history
+            if msg["content"]  # older versions saved failed answers as empty messages
         ] + [{"role": "user", "content": prompt}]
 
         agent, db = get_agent(course)
 
-        # get_agent returns None if build_chain failed — show error and bail out
+        # get_agent returns (None, None) if build_chain failed — show error and bail out
         # rather than crashing with an AttributeError on agent.stream()
         if agent is None:
             st.error("Could not load the agent. Check your GROQ_API_KEY and that ChromaDB is intact.")
@@ -535,6 +536,10 @@ else:
                     response_placeholder.error(f"Something went wrong while generating a response: {e}")
                     full_response = ""
                     final_state = None
+                else:
+                    if not full_response:
+                        response_placeholder.error("The model returned an empty answer. Please try again.")
+                        final_state = None
 
                 sources = []
                 if final_state:
@@ -578,12 +583,14 @@ else:
                                     st.image(page_img, width="stretch")
                             st.divider() # big horizontal line
 
-            # Append history
-            history.append({"role": "user", "content": prompt})
-            # Store the normalised version so that on reload, st.markdown renders
-            # the already-converted $...$ delimiters rather than re-running the
-            # conversion on \(...\) strings that would have been doubly converted.
-            history.append({"role": "assistant", "content": normalise_latex(full_response), "sources": sources})
-            save_history(course, history) # saving convo to disk as a JSON file
+            # Append history — only for a real answer. Saving a failed turn would send
+            # an empty assistant message back to the model on every later question.
+            if full_response:
+                history.append({"role": "user", "content": prompt})
+                # Store the normalised version so that on reload, st.markdown renders
+                # the already-converted $...$ delimiters rather than re-running the
+                # conversion on \(...\) strings that would have been doubly converted.
+                history.append({"role": "assistant", "content": normalise_latex(full_response), "sources": sources})
+                save_history(course, history) # saving convo to disk as a JSON file
             # TODO: right now everything is being saved locally, should consider deploying, using the hosted options
             # Might be easier than I think since streamlit, ChromaDB, etc surely has options for this
