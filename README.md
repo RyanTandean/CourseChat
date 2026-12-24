@@ -54,7 +54,7 @@ PDF upload (via Streamlit UI)
 pymupdf4llm (markdown extraction, page-by-page)
 │
 ▼
-Groq llama-4-scout vision model (describes embedded images/equations)
+Groq vision model (describes embedded images/equations)
 │
 ▼
 RecursiveCharacterTextSplitter (chunk_size=800, overlap=100)
@@ -75,7 +75,7 @@ LangChain create_agent + retrieve_context tool
 ├── agent decides to call retrieve_context
 │   └── similarity search (k=6) → top chunks + metadata
 │
-└── Groq llama-3.3-70b-versatile (answer generation)
+└── Groq gpt-oss-120b (answer generation)
     │
     ▼
 Streamlit chat UI + collapsible source panel (renders PDF page inline)
@@ -110,12 +110,12 @@ coursenotes-rag/
 | Component      | Library                                      | Why                                                      |
 | -------------- | -------------------------------------------- | -------------------------------------------------------- |
 | PDF extraction | `pymupdf4llm`                                | Markdown output preserves tables, headers, math notation |
-| Vision         | `llama-4-scout` (Groq)                       | Describes embedded images and equations in PDFs          |
+| Vision         | Groq, set by `VISION_MODEL_NAME`             | Describes embedded images and equations in PDFs          |
 | Text splitting | `langchain` `RecursiveCharacterTextSplitter` | Overlap preserves context at chunk boundaries            |
 | Embeddings     | `all-MiniLM-L6-v2` (HuggingFace)            | Free, local, no API key, good retrieval quality          |
 | Vector store   | Supabase pgvector (`langchain-postgres`)     | Cloud-persisted, named collections per course            |
 | PDF storage    | Supabase Storage                             | Survives container restarts on Streamlit Cloud           |
-| LLM            | `llama-3.3-70b-versatile` (Groq)            | Free tier, fast inference, strong instruction following  |
+| LLM            | `openai/gpt-oss-120b` (Groq)                | Free tier, fast inference, strong instruction following  |
 | Agent          | `langchain` `create_agent`                   | Tool-based retrieval with conditional calling            |
 | UI             | `streamlit`                                  | Chat primitives built in, fast to iterate                |
 
@@ -161,12 +161,23 @@ SUPABASE_SERVICE_KEY=your_supabase_service_role_key
 HF_TOKEN=your_huggingface_token
 ```
 
+Model names have defaults in `rag/config.py`. To change one, set `GROQ_MODEL_NAME`, `VISION_MODEL_NAME` or `EMBEDDING_MODEL_NAME` in `.env`. The default vision model has been retired by Groq, so set `VISION_MODEL_NAME` or turn vision enrichment off when uploading.
+
 Supabase setup: enable the `vector` extension in your project's SQL editor (`create extension if not exists vector;`), create a private storage bucket named `course-pdfs`. LangChain creates the embedding tables automatically on first ingest.
 
 ### 3. Run the Application
 
 ```bash
 streamlit run app.py
+```
+
+### Tests
+
+The tests use fakes, so they need no accounts or API keys:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
 
 ### 4. CLI Demo

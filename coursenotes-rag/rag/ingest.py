@@ -40,7 +40,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 
 from groq import Groq
 # same Groq client used in retriever.py for the LLM.
-# here we use it for vision: the llama-4-scout model accepts base64-encoded images
+# here we use it for vision: the model accepts base64-encoded images
 # alongside text prompts, letting us describe math equations extracted from PDFs.
 
 from dotenv import load_dotenv
@@ -49,6 +49,7 @@ import re
 import base64
 import time
 from supabase import create_client, Client
+from rag.config import EMBEDDING_MODEL_NAME, VISION_MODEL_NAME
 from rag.history import is_file_indexed
 
 load_dotenv()
@@ -86,14 +87,13 @@ PDF_STORAGE_PATH = "./data/notes"
 
 ################# Vision model config #######################
 #
-# meta-llama/llama-4-scout-17b-16e-instruct is Groq's current vision model.
-# It accepts messages with image_url content blocks containing base64-encoded images.
+# The model name is VISION_MODEL_NAME in config.py. It must be a model that
+# accepts messages with image_url content blocks containing base64-encoded images.
 # We use it to transcribe math equations that pymupdf4llm drops as placeholders.
 #
 # VISION_SLEEP_SECONDS: delay between consecutive vision API calls.
 # Groq's free tier allows ~30 requests/min on vision models (~2s between calls).
 # Increase this if you hit rate limit errors during ingestion of image-heavy PDFs.
-VISION_MODEL         = "meta-llama/llama-4-scout-17b-16e-instruct"
 VISION_SLEEP_SECONDS = 2
 
 # placeholder pattern that pymupdf4llm inserts whenever it skips an embedded image.
@@ -106,7 +106,7 @@ PLACEHOLDER_PATTERN = r"==> picture \[\d+ x \d+\] intentionally omitted <=="
 # subsequent runs load from cache instantly.
 # all-MiniLM-L6-v2 is a good balance of speed and quality for semantic search —
 # small enough to run fast on CPU, accurate enough for retrieval tasks.
-embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
 
 # single Groq client instance reused across all vision calls in this process.
 # picks up GROQ_API_KEY from the .env file automatically.
@@ -203,7 +203,7 @@ def describe_page_images(page_text: str, fitz_page: fitz.Page, fitz_doc: fitz.Do
             #   - falls back to plain text description for diagrams/graphs
             #   - "return only" prevents the model from adding preamble like "Sure, here is..."
             response = groq_client.chat.completions.create(
-                model=VISION_MODEL,
+                model=VISION_MODEL_NAME,
                 messages=[{
                     "role": "user",
                     "content": [
