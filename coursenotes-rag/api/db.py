@@ -237,7 +237,7 @@ def get_job(user_id: str, course_id: str, job_id: str) -> dict | None:
 
 
 def claim_job() -> dict | None:
-    """Take the oldest waiting job. Safe with several workers running."""
+    """Take the oldest waiting job, uploads first. Safe with several workers running."""
     now = utcnow()
     stale = (jobs.c.status == "running") & (jobs.c.started_at < now - STALE_AFTER)
     _run(
@@ -247,7 +247,9 @@ def claim_job() -> dict | None:
         update(jobs).where(stale).values(status="queued"),
     )
     while waiting := _rows(
-        select(jobs).where(jobs.c.status == "queued").order_by(jobs.c.created_at).limit(1)
+        # nothing else works until notes are read, and a set of questions can take a minute
+        select(jobs).where(jobs.c.status == "queued")
+        .order_by(jobs.c.kind != "ingest", jobs.c.created_at).limit(1)
     ):
         job = waiting[0]
         with store.engine().begin() as conn:

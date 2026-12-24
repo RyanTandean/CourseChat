@@ -228,7 +228,7 @@ def sample_propose(key, facts, requests, previous, problems):
         "summary": "Sample mode, no model is connected. This plan goes through your sections in order, "
                    "and writes questions for those you covered but have none for.",
         "exam_date": str(exam) if exam else None, "days": days,
-        "coverage": [{"section_id": s["id"], "coverage": "covered", "reason": "You said you finished this."}
+        "coverage": [{"section_id": s["id"], "coverage": "covered", "quote": "finished " + s["title"].lower()}
                      for s in wanted if s["coverage"] == "not_yet" and "finished " + s["title"].lower() in asked],
         "questions": [{"section_id": s["id"], "reason": "You covered this but have no questions on it."} for s in bare],
     }

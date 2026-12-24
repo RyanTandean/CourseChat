@@ -115,11 +115,11 @@ def draft(n=1, **changes):
     }
 
 
-def script_model(monkeypatch, drafts, answer=lambda item: "disjoint", grade="correct"):
+def script_model(monkeypatch, drafts, answer=lambda item: "disjoint", grade="correct", wrong=False, **extra):
     """Fake model: each entry in drafts is one round. Returns the prompts it was sent."""
     prompts, rounds = [], iter(drafts)
 
-    def reply(prompt, limit):
+    def reply(prompt, limit, **_):
         limit.use()
         prompts.append(prompt)
         if prompt.startswith("Write"):
@@ -130,8 +130,10 @@ def script_model(monkeypatch, drafts, answer=lambda item: "disjoint", grade="cor
         items = json.loads(prompt.split("Items:\n")[1])
         if prompt.startswith("Grade"):
             return {"results": [{"id": i["id"], "grade": grade, "feedback": "Because."} for i in items]}
+        if prompt.startswith("Each item"):
+            return {"results": [{"id": i["id"], "example": "Take {1}.", "wrong": wrong} for i in items]}
         return {"answers": [
-            {"id": i["id"], "answer_index": i["options"].index(answer(i)) if answer(i) in i["options"] else -1}
+            {"id": i["id"], "right": [n for n, o in enumerate(i["options"]) if o in answer(i)], **extra}
             if "options" in i else {"id": i["id"], "answer": answer(i)} for i in items
         ]}
 
@@ -190,6 +192,49 @@ def test_wrong_answer_is_caught_then_replaced(monkeypatch):
     assert [q["question"][0] for q in result.questions] == ["2"]
     assert "different answer" in prompts[2]        # the retry says what went wrong
     assert "answer_index\": 1" not in prompts[1]   # the checker never sees the draft's answer
+
+
+def test_question_with_two_right_answers_is_dropped(monkeypatch):
+    script_model(monkeypatch, [[draft(1)], [draft(2)]], answer=lambda item: ["disjoint", "empty"])
+    assert quiz.build_quiz(PASSAGES, [], count=1).questions == []
+
+
+def test_answer_with_a_counterexample_is_dropped(monkeypatch):
+    prompts = script_model(monkeypatch, [[draft(1)], [draft(2)]], wrong=True)
+    result = quiz.build_quiz(PASSAGES, [], count=1)
+    assert result.questions == [] and "Take {1}." in result.dropped[0]
+    assert "Take {1}." in prompts[3]  # the redraft is told why
+
+
+def test_cut_off_reply_is_retried_once(monkeypatch):
+    error = llm.BadRequestError("json_validate_failed", response=MagicMock(), body=None)
+    client = MagicMock()
+    client.chat.completions.create.side_effect = [error, error]
+    monkeypatch.setattr(llm, "Groq", lambda **_: client)
+    with pytest.raises(llm.LLMError):
+        llm.complete_json("hi", llm.RequestLimit(5))
+    assert client.chat.completions.create.call_count == 2
+
+
+def test_repeated_idea_is_dropped(monkeypatch):
+    script_model(monkeypatch, [[draft(1), draft(2)], []], repeats=0)
+    result = quiz.build_quiz(PASSAGES, [], count=2)
+    assert [q["question"][0] for q in result.questions] == ["1"]
+
+
+def test_repeat_of_a_dropped_question_is_kept(monkeypatch):
+    script_model(monkeypatch, [[draft(1, answer_index=1), draft(2)], []], repeats=0)
+    assert [q["question"][0] for q in quiz.build_quiz(PASSAGES, [], count=2).questions] == ["2"]
+
+
+def test_model_errors_do_not_reach_the_student(monkeypatch):
+    error = llm.RateLimitError("limit reached in organization org_secret", response=MagicMock(), body=None)
+    client = MagicMock()
+    client.chat.completions.create.side_effect = error
+    monkeypatch.setattr(llm, "Groq", lambda **_: client)
+    with pytest.raises(llm.LLMError) as raised:
+        llm.complete_json("hi", llm.RequestLimit(1))
+    assert "org_secret" not in str(raised.value) and "usage limit" in str(raised.value)
 
 
 def test_questions_that_fail_twice_are_dropped(monkeypatch):
@@ -444,7 +489,7 @@ def test_model_request(monkeypatch):
     client = MagicMock()
     client.chat.completions.create.return_value = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))])
-    monkeypatch.setattr(llm, "Groq", lambda: client)
+    monkeypatch.setattr(llm, "Groq", lambda **_: client)
     assert llm.complete_json("hi", llm.RequestLimit(1)) == {"ok": True}
     assert client.chat.completions.create.call_args.kwargs["response_format"] == {"type": "json_object"}
 

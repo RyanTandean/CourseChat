@@ -316,6 +316,12 @@ def test_job_left_behind_by_a_stopped_worker_is_picked_up(client):
     assert db.claim_job()["attempts"] == 2
 
 
+def test_uploads_do_not_wait_behind_questions(client, ann):
+    for kind in ("quiz", "quiz", "ingest"):
+        db.add_job(ANN, ann["course_id"], kind, {})
+    assert [db.claim_job()["kind"] for _ in range(3)] == ["ingest", "quiz", "quiz"]
+
+
 def test_file_deleted_while_being_read_leaves_nothing(client, monkeypatch):
     course = add_course(client, ANN)
     document = upload(client, ANN, course).json()["document"]["id"]

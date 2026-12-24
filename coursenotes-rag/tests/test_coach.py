@@ -65,10 +65,12 @@ def current(client, ann):
 def test_nothing_changes_until_accepted(client, ann, script):
     s, key = ann["section_id"], db.course_key(ann["course_id"])
     seen = script(("look_at_section", {"section_id": s}), ("Proposal", draft(
-        s, coverage=[{"section_id": s, "coverage": "covered", "reason": "You said so."}],
+        s, coverage=[{"section_id": s, "coverage": "covered", "quote": "I finished sums"}],
         questions=[{"section_id": s, "reason": "Only one so far."}])))
-    reply = ask(client, ann).json()
-    assert reply["status"] == "waiting" and reply["request"] == "Midterm in 5 days"
+    message = "Midterm in 5 days. I finished sums"
+    reply = ask(client, ann, message).json()
+    assert reply["status"] == "waiting" and reply["request"] == message
+    assert reply["proposal"]["coverage"] == [{"section_id": s, "coverage": "covered", "reason": "You said: “I finished sums”"}]
     assert 'confusing: "two sets" (comment: Why?)' in seen[1] and "Recently missed: [\"When?\"]" in seen[1]
     assert store.get_exam_date(key) is None and store.get_study_plan(key) is None
     assert store.get_section(key, s)["coverage"] == "not_yet"
@@ -169,8 +171,8 @@ def test_tools_only_see_this_course(client, ann, monkeypatch):
     monkeypatch.setattr(retriever, "search", lambda key, q, n: searched.append(key) or [page])
     look, search = coach._tools(other)
     assert look(ann["section_id"]) == "There is no section with that number."
-    assert "Section []" in search("sums") and searched == [other]
-    assert f"Section [{ann['section_id']}]" in coach._tools(db.course_key(ann["course_id"]))[1]("sums")
+    assert "section none" in search("sums") and searched == [other]
+    assert f"section [{ann['section_id']}] Sums" in coach._tools(db.course_key(ann["course_id"]))[1]("sums")
 
 
 @pytest.mark.parametrize("how", ["discard", "course", "account"])
@@ -213,17 +215,29 @@ SECTIONS = [{"id": 1, "coverage": "covered"}, {"id": 2, "coverage": "excluded"}]
     ({"days": [{"day": day(-1), "steps": []}]}, "in the past"),
     ({"days": [{"day": day(1), "steps": []}] * 2}, "Use each day once"),
     ({"days": [{"day": day(1), "steps": [{"section_id": 2}]}]}, "not on the exam"),
-    ({"coverage": [{"section_id": 1, "coverage": "excluded"}]}, "not on the exam"),
+    ({"coverage": [{"section_id": 1, "coverage": "excluded", "quote": "skip sums"}]}, "not on the exam"),
     ({"questions": [{"section_id": 2}]}, "not on the exam"),
     ({"days": [], "exam_date": None}, "empty"),
-    ({"days": [], "exam_date": None, "coverage": [{"section_id": 1, "coverage": "covered"}]}, "empty"),
+    ({"days": [], "exam_date": None, "coverage": [{"section_id": 1, "coverage": "covered", "quote": "skip sums"}]}, "empty"),
 ])
 def test_check(changes, problem):
-    _, problems = coach.check_draft(draft(1, **changes), SECTIONS, None, TODAY)
+    _, problems = coach.check_draft(draft(1, **changes), SECTIONS, None, TODAY, ["Please skip sums"])
     assert any(problem in p for p in problems)
 
 
 def test_check_drops_changes_that_change_nothing():
     result, problems = coach.check_draft(
-        draft(1, coverage=[{"section_id": 1, "coverage": "covered"}]), SECTIONS, TODAY + timedelta(days=5), TODAY)
+        draft(1, coverage=[{"section_id": 1, "coverage": "covered", "quote": "skip sums"}]), SECTIONS,
+        TODAY + timedelta(days=5), TODAY, ["Please skip sums"])
     assert not problems and result["coverage"] == [] and result["exam_date"] is None
+
+
+@pytest.mark.parametrize("quote, kept", [
+    ("i finished  SUMS", True), ("Will be read before the midterm", False), ("", False), ("I", False),
+])
+def test_coverage_needs_the_students_own_words(quote, kept):
+    sections = [{"id": 1, "coverage": "not_yet"}]
+    result, problems = coach.check_draft(
+        draft(1, coverage=[{"section_id": 1, "coverage": "covered", "quote": quote}]),
+        sections, None, TODAY, ["Midterm Friday", "I finished sums."])
+    assert not problems and bool(result["coverage"]) is kept

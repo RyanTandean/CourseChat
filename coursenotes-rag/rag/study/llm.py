@@ -1,10 +1,15 @@
 """One place for the study loop's model calls: JSON in, JSON out, with a limit."""
 import json
+import logging
 import re
 
-from groq import Groq, GroqError
+from groq import BadRequestError, Groq, GroqError, RateLimitError
 
 from rag.config import GROQ_MODEL_NAME
+
+
+log = logging.getLogger("llm")
+MAX_RETRIES = 5  # the free tier's limit is per minute, and the client waits as long as it is told to
 
 
 class LLMError(Exception):
@@ -23,20 +28,32 @@ class RequestLimit:
         self.left -= 1
 
 
-def complete_json(prompt: str, limit: RequestLimit) -> dict:
+def complete_json(prompt: str, limit: RequestLimit, effort: str = "low", retry: bool = True) -> dict:
     limit.use()
-    options = {"reasoning_effort": "low"} if GROQ_MODEL_NAME.startswith("openai/gpt-oss") else {}
+    options = {"reasoning_effort": effort} if GROQ_MODEL_NAME.startswith("openai/gpt-oss") else {}
     try:
-        response = Groq().chat.completions.create(
+        response = Groq(max_retries=MAX_RETRIES).chat.completions.create(
             model=GROQ_MODEL_NAME,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0,
             **options,
         )
+    except BadRequestError as e:
+        if retry and "json_validate_failed" in str(e):  # now and then a reply is cut off
+            return complete_json(prompt, limit, effort, retry=False)
+        raise unavailable(e) from e
     except GroqError as e:
-        raise LLMError(f"The model request failed: {e}") from e
+        raise unavailable(e) from e
     return parse_json(response.choices[0].message.content or "")
+
+
+def unavailable(error: GroqError) -> LLMError:
+    """A message for the student. The original can name the account, so it is only logged."""
+    log.warning("Model request failed: %s", error)
+    if isinstance(error, RateLimitError):
+        return LLMError("The model has reached its usage limit. Try again in a few minutes.")
+    return LLMError("The model could not be reached. Try again in a minute.")
 
 
 def parse_json(text: str) -> dict:

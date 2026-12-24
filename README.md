@@ -146,7 +146,7 @@ coursenotes-rag/
 
 - **Plan:** set an exam date and mark which sections you have covered.
 - **Today:** recommends what to study, with a reason for each section: due for review, weak, covered but untested, or marked by you.
-- **Questions** are written from one section at a time. Code checks that each supporting quote is on the cited page, then a second model request answers the question without seeing the answer. Questions that fail are redrafted once, then dropped.
+- **Questions** are written from one section at a time. Code checks that each supporting quote is on the cited page, then a second model request answers the question without seeing the answer, and a third looks for an example that proves the answer wrong. Questions that fail are redrafted once, then dropped.
 - **Grading:** multiple choice is graded by code and short answers by the model. "I disagree" overrules a grade, and "Bad question" removes a question.
 
 The error rate of the generated questions has not been measured yet. Tables named `study_*` are created in your database on first use. There are no accounts, so use this for yourself only. `DEMO_MODE=true` hides it.
@@ -165,7 +165,7 @@ gather <--------- changes wanted
 ```
 
 - **Advise** is the only agent. It chooses what to look up, with tools that can only read, and at most 6 model calls per draft.
-- **Check** is plain code. It sends back plans with unknown sections, days after the exam or excluded material, at most twice.
+- **Check** is plain code. It ignores coverage changes that don't quote the student's own words, and sends back plans with unknown sections, days after the exam or excluded material, at most twice.
 - **Approve** pauses the graph until you accept some of the changes, ask for others or discard them. Its state is saved in Postgres, so this can be days later.
 - **Apply** saves only what you accepted.
 
