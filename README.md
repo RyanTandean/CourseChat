@@ -165,6 +165,8 @@ Model names have defaults in `rag/config.py`. To change one, set `GROQ_MODEL_NAM
 
 Supabase setup: enable the `vector` extension in your project's SQL editor (`create extension if not exists vector;`), create a private storage bucket named `course-pdfs`. LangChain creates the embedding tables automatically on first ingest.
 
+Set `DEMO_MODE=true` on a public deployment to hide upload and delete. There are no accounts yet, so every visitor shares the same courses.
+
 ### 3. Run the Application
 
 ```bash

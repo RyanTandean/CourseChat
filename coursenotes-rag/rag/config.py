@@ -18,3 +18,7 @@ EMBEDDING_MODEL_NAME = os.getenv("EMBEDDING_MODEL_NAME") or "all-MiniLM-L6-v2"
 CHROMA_PATH = "./chroma_db"
 CONVERSATIONS_PATH = "./data/conversations"
 PDF_STORAGE_PATH = "./data/notes"
+
+# Hides upload and delete. Set DEMO_MODE=true on any public deployment until
+# accounts exist, because every visitor shares the same courses.
+DEMO_MODE = os.getenv("DEMO_MODE", "").strip().lower() in ("1", "true", "yes")

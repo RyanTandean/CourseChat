@@ -11,7 +11,7 @@ from rag.history import load_history, save_history, clear_history, list_courses,
 import tempfile
 import re
 import fitz  # PyMuPDF — used to render PDF pages as images for the sources panel
-from rag.config import PDF_STORAGE_PATH
+from rag.config import DEMO_MODE, PDF_STORAGE_PATH
 
 # strip_markdown is currently unused — was previously used to flatten excerpt text
 # before passing to st.caption(). Replaced with st.markdown() so pymupdf4llm's
@@ -283,65 +283,66 @@ with st.sidebar:
     st.markdown("## CourseChat")
     st.divider()
 
-    st.markdown("**New Course**")
-    new_course = st.text_input("Course name", placeholder="e.g. CS241", label_visibility="collapsed")
-    uploaded_files = st.file_uploader(
-        "Upload notes (PDF)",
-        type=["pdf"],
-        accept_multiple_files=True,
-        label_visibility="collapsed"
-    )
+    if not DEMO_MODE:
+        st.markdown("**New Course**")
+        new_course = st.text_input("Course name", placeholder="e.g. CS241", label_visibility="collapsed")
+        uploaded_files = st.file_uploader(
+            "Upload notes (PDF)",
+            type=["pdf"],
+            accept_multiple_files=True,
+            label_visibility="collapsed"
+        )
 
-    # vision enrichment toggle — shown next to the uploader so the user can
-    # decide before clicking Upload & Index.
-    # on: Groq vision model describes embedded images (equations, diagrams) — slower
-    # off: image placeholders stay in the index — faster, fine for non-math PDFs
-    use_vision = st.checkbox(
-        "Vision enrichment (math PDFs)",
-        value=True,
-        help="Uses AI vision to extract equations from images. Adds ~2s per image. Turn off for non-math PDFs."
-    )
+        # vision enrichment toggle — shown next to the uploader so the user can
+        # decide before clicking Upload & Index.
+        # on: Groq vision model describes embedded images (equations, diagrams) — slower
+        # off: image placeholders stay in the index — faster, fine for non-math PDFs
+        use_vision = st.checkbox(
+            "Vision enrichment (math PDFs)",
+            value=True,
+            help="Uses AI vision to extract equations from images. Adds ~2s per image. Turn off for non-math PDFs."
+        )
 
-    if st.button("Upload & Index", use_container_width=True, type="primary"):
-        if not new_course:
-            st.error("Enter a course name first.")
-        elif not uploaded_files:
-            st.error("Upload at least one PDF.")
-        else:
-            with st.spinner(f"Indexing {len(uploaded_files)} file(s)..."):
-                # track which files succeeded, were skipped, and which failed
-                failed = []
-                skipped = []
-                for uploaded_file in uploaded_files:
-                    try:
-                        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-                            tmp.write(uploaded_file.read())
-                            tmp_path = tmp.name
-                        _, was_skipped, _ = ingest_pdf(tmp_path, collection_name=new_course, original_filename=uploaded_file.name, use_vision=use_vision)
-                        os.unlink(tmp_path)
-                        if was_skipped:
-                            skipped.append(uploaded_file.name)
-                    except Exception as e:
-                        if os.path.exists(tmp_path):
-                            os.unlink(tmp_path)
-                        failed.append((uploaded_file.name, str(e)))
-
-            if failed:
-                for filename, error in failed:
-                    st.error(f"Failed to index {filename}: {error}")
+        if st.button("Upload & Index", use_container_width=True, type="primary"):
+            if not new_course:
+                st.error("Enter a course name first.")
+            elif not uploaded_files:
+                st.error("Upload at least one PDF.")
             else:
-                if skipped:
-                    for filename in skipped:
-                        st.info(f"{filename} was already indexed — skipped.")
-                if new_course not in st.session_state.courses:
-                    st.session_state.courses.append(new_course)
-                    save_history(new_course, [])
-                if len(skipped) < len(uploaded_files):
-                    st.success(f"Ready — {new_course} indexed.")
-                switch_course(new_course)
-                st.rerun()
+                with st.spinner(f"Indexing {len(uploaded_files)} file(s)..."):
+                    # track which files succeeded, were skipped, and which failed
+                    failed = []
+                    skipped = []
+                    for uploaded_file in uploaded_files:
+                        try:
+                            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+                                tmp.write(uploaded_file.read())
+                                tmp_path = tmp.name
+                            _, was_skipped, _ = ingest_pdf(tmp_path, collection_name=new_course, original_filename=uploaded_file.name, use_vision=use_vision)
+                            os.unlink(tmp_path)
+                            if was_skipped:
+                                skipped.append(uploaded_file.name)
+                        except Exception as e:
+                            if os.path.exists(tmp_path):
+                                os.unlink(tmp_path)
+                            failed.append((uploaded_file.name, str(e)))
 
-    st.divider()
+                if failed:
+                    for filename, error in failed:
+                        st.error(f"Failed to index {filename}: {error}")
+                else:
+                    if skipped:
+                        for filename in skipped:
+                            st.info(f"{filename} was already indexed — skipped.")
+                    if new_course not in st.session_state.courses:
+                        st.session_state.courses.append(new_course)
+                        save_history(new_course, [])
+                    if len(skipped) < len(uploaded_files):
+                        st.success(f"Ready — {new_course} indexed.")
+                    switch_course(new_course)
+                    st.rerun()
+
+        st.divider()
 
     st.markdown("**Courses**")
     if not st.session_state.courses:
@@ -360,7 +361,7 @@ with st.sidebar:
                     switch_course(course)
                     st.rerun()
             with col2:
-                if st.button("✕", key=f"delete_{course}", help=f"Delete {course}"):
+                if not DEMO_MODE and st.button("✕", key=f"delete_{course}", help=f"Delete {course}"):
                     delete_course(course)
                     st.rerun()
 
@@ -383,7 +384,7 @@ with st.sidebar:
                     with col_f:
                         st.caption(fname)
                     with col_x:
-                        if st.button("✕", key=f"delfile_{fname}", help=f"Remove {fname}"):
+                        if not DEMO_MODE and st.button("✕", key=f"delfile_{fname}", help=f"Remove {fname}"):
                             delete_file(st.session_state.active_course, fname)
                             # evict cached agent — its db reference now points to
                             # a collection that no longer has this file's vectors

@@ -79,3 +79,14 @@ def test_empty_messages_already_saved_are_not_sent_to_the_model(monkeypatch, sav
     app.chat_input[0].set_value("new").run()
     sent = agent.stream.call_args.args[0]["messages"]
     assert [m["content"] for m in sent] == ["old", "new"]
+
+
+@pytest.mark.parametrize("demo", [True, False])
+def test_demo_mode_hides_upload_and_delete(monkeypatch, saved, demo):
+    monkeypatch.setattr(rag.config, "DEMO_MODE", demo, raising=False)
+    app = open_course()
+    assert not app.exception
+    labels = [b.label for b in app.button]
+    assert "MATH239" in labels
+    assert ("Upload & Index" in labels) is not demo
+    assert labels.count("✕") == (0 if demo else 2)
