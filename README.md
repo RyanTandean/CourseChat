@@ -1,161 +1,28 @@
-# CourseChat | RAG Study Assistant
+# CourseChat
 
-A retrieval-augmented generation (RAG) chatbot that answers questions grounded in your own course notes, with source highlighting so you can see exactly where every answer comes from.
+An exam-prep app for university courses. Upload your notes, set an exam date, and get a short daily session of practice questions aimed at what you are weakest on. Every question and answer links back to the page it came from.
 
-Built with LangChain, Supabase pgvector, HuggingFace, Groq, and Streamlit.
+Built with FastAPI, React, LangGraph, LangChain and PostgreSQL (pgvector).
 
-**[Live demo →](https://coursechat-ryant.streamlit.app/)**
+![Today: what to study next, with a reason for each section](docs/today.png)
 
----
+## Why
 
-<img width="1901" height="880" alt="image" src="https://github.com/user-attachments/assets/ef3642b1-6b1b-44ac-9e16-397fa446e472" />
+General chatbots explain course topics with outside definitions and methods that differ from what the course teaches. CourseChat works only from the notes you upload. And because chatting is not the same as studying, it is built around practice testing and spaced review.
 
----
+## What it does
 
-## Rationale
+- **Today** recommends what to study, with a reason for each section: due for review, weak, covered but untested, or marked by you.
+- **Practice questions** are written from your notes and checked before you see them. Reviews are spaced with FSRS.
+- **Study coach** turns "I have a midterm on Friday and an hour a day" into a plan you can edit and approve.
+- **Chat** answers from your notes and opens the cited page.
+- **Highlights and comments** mark parts of a page as important, confusing or not on the exam. They steer recommendations, new questions and chat.
 
-The primary driver behind this mini-project was an experimental deep-dive to understand the mechanics of LLMs, orchestration frameworks (LangChain), and Retrieval-Augmented Generation (RAG).
+![A practice question with the supporting quote highlighted on its page](docs/practice.png)
 
-While models like GPT, Claude, and Gemini possess immense general knowledge, this breadth becomes a liability in structured academic environments. University courses sometimes introduce complex subjects by deliberately scoping down concepts and utilizing specific terminology that might not be reflective of terminology used in the real world.
+## How it works
 
-When a student asks a general LLM for help with a specialized course concept, the model often pulls in external methodologies, advanced formulations, or conflicting definitions. Instead of helping, this extra "out-of-scope" data introduces noise, breaks the instructor's intended learning progression, and ultimately accelerates student confusion.
-
-This experiment consists of a chatbot that enforces an absolute boundary on information retrieval by grounding the LLM strictly within the official course notes. This ensures that:
-
-- The model only explains concepts using the specific definitions and boundaries established by the course curriculum
-- Explanations are consistent with what students see on exams and assignments
-- Hallucinations are minimized by restricting the context window strictly to lecture materials
-
----
-
-## Features
-
-- **PDF ingestion** — upload one or more PDFs per course (lecture notes, textbook chapters, problem sets)
-- **Markdown-aware extraction** — uses `pymupdf4llm` to preserve tables, headers, and math notation as structured markdown rather than raw text
-- **Vision enrichment** — Groq vision model describes embedded images and equations that text extraction skips, keeping math content searchable
-- **Semantic chunking** — splits documents into overlapping chunks to preserve context across page boundaries
-- **Local embeddings** — `all-MiniLM-L6-v2` via HuggingFace, runs entirely on CPU with no API cost
-- **Supabase pgvector** — named collections per course, persisted in the cloud across sessions and deployments
-- **Hybrid search** — combines search by meaning with Postgres full-text search, so exact names such as a lemma's are found too
-- **Tool-based retrieval** — agent decides when to call the retrieval tool, avoiding retrieval on greetings and non-course questions
-- **Sliding window history** — caps context sent to the agent at the last 10 message pairs to prevent token limit degradation over long sessions
-- **Persistent conversation history** — per-course chat history saved to disk, survives browser close and app restart
-- **Source highlighting** — every answer links back to the exact source chunk, with the original PDF page rendered inline
-- **Multi-course support** — isolated pgvector collections per course; add, switch, and delete courses from the sidebar
-- **Per-file management** — view and delete individual indexed files without removing the whole course
-
----
-
-## Architecture
-
-```
-PDF upload (via Streamlit UI)
-│
-▼
-pymupdf4llm (markdown extraction, page-by-page)
-│
-▼
-Groq vision model (describes embedded images/equations)
-│
-▼
-RecursiveCharacterTextSplitter (chunk_size=800, overlap=100)
-│
-▼
-HuggingFace all-MiniLM-L6-v2 (local embeddings, free)
-│
-▼
-Supabase pgvector (named collection per course, cloud-persisted)
-    └── Supabase Storage (original PDFs, for page image rendering)
-│
-▼
-User query
-│
-▼
-LangChain create_agent + retrieve_context tool
-│
-├── agent decides to call retrieve_context
-│   └── hybrid search: pgvector + full-text, merged by rank (k=6) → top chunks + metadata
-│
-└── Groq gpt-oss-120b (answer generation)
-    │
-    ▼
-Streamlit chat UI + collapsible source panel (renders PDF page inline)
-```
-
----
-
-## Project Structure
-
-```
-coursenotes-rag/
-├── app.py                  # Streamlit entrypoint, UI, session state
-├── api/                    # HTTP API with accounts
-│   ├── main.py             # Routes
-│   ├── auth.py             # Checks Supabase sign-in tokens
-│   ├── db.py               # Accounts' courses, files, jobs, chat and usage
-│   ├── worker.py           # Reads PDFs and builds quizzes in the background
-│   ├── chat.py             # Answers from one course's notes
-│   ├── coach.py            # Runs the study coach and saves its place
-│   └── settings.py         # Limits
-├── rag/
-│   ├── ingest.py           # PDF loading, vision enrichment, chunking, pgvector upsert
-│   ├── retriever.py        # Agent setup, retrieve_context tool, build_chain()
-│   ├── history.py          # Per-course conversation persistence + Supabase queries
-│   ├── config.py           # Shared constants
-│   ├── storage.py          # Supabase Storage client
-│   └── study/              # Study loop
-│       ├── quiz.py         # Builds questions and checks each one
-│       ├── grading.py      # Grades answers
-│       ├── coach.py        # Study coach graph (LangGraph)
-│       ├── progress.py     # Mastery, recommendations and plan status
-│       ├── schedule.py     # Spaced review (FSRS)
-│       ├── sections.py     # Splits files into sections
-│       ├── store.py        # Database tables and queries
-│       ├── llm.py          # Model calls
-│       └── views.py        # Today, practice and Plan screens
-├── data/
-│   ├── notes/              # Local PDF cache (gitignored, sourced from Supabase Storage)
-│   └── conversations/      # Per-course chat history JSON files (gitignored)
-├── .streamlit/
-│   └── config.toml         # Light and dark colours, server settings
-├── requirements.txt        # Pinned runtime dependencies
-├── .env.example
-└── README.md
-```
-
----
-
-## Stack
-
-| Component      | Library                                      | Why                                                      |
-| -------------- | -------------------------------------------- | -------------------------------------------------------- |
-| PDF extraction | `pymupdf4llm`                                | Markdown output preserves tables, headers, math notation |
-| Vision         | Groq, set by `VISION_MODEL_NAME`             | Describes embedded images and equations in PDFs          |
-| Text splitting | `langchain` `RecursiveCharacterTextSplitter` | Overlap preserves context at chunk boundaries            |
-| Embeddings     | `all-MiniLM-L6-v2` (HuggingFace)            | Free, local, no API key, good retrieval quality          |
-| Vector store   | Supabase pgvector (`langchain-postgres`)     | Cloud-persisted, named collections per course            |
-| PDF storage    | Supabase Storage                             | Survives container restarts on Streamlit Cloud           |
-| LLM            | `openai/gpt-oss-120b` (Groq)                | Free tier, fast inference, strong instruction following  |
-| Agent          | `langchain` `create_agent`                   | Tool-based retrieval with conditional calling            |
-| Study coach    | `langgraph`                                  | Saved state, and a pause for the student's approval      |
-| UI             | `streamlit`                                  | Chat primitives built in, fast to iterate                |
-
----
-
-## Study loop
-
-- **Plan:** set an exam date and mark which sections you have covered.
-- **Today:** recommends what to study, with a reason for each section: due for review, weak, covered but untested, or marked by you.
-- **Questions** are written from one section at a time. Code checks that each supporting quote is on the cited page, then a second model request answers the question without seeing the answer, and a third looks for an example that proves the answer wrong. Questions that fail are redrafted once, then dropped.
-- **Grading:** multiple choice is graded by code and short answers by the model. "I disagree" overrules a grade, and "Bad question" removes a question.
-
-The error rate of the generated questions has not been measured yet. Tables named `study_*` are created in your database on first use. There are no accounts, so use this for yourself only. `DEMO_MODE=true` hides it.
-
----
-
-## Study coach
-
-On the Plan screen, ask for something like "I have a midterm on Friday and an hour a day". It is a LangGraph graph:
+### Study coach (LangGraph)
 
 ```
 gather -> advise -> check -> approve -> apply
@@ -169,21 +36,50 @@ gather <--------- changes wanted
 - **Approve** pauses the graph until you accept some of the changes, ask for others or discard them. Its state is saved in Postgres, so this can be days later.
 - **Apply** saves only what you accepted.
 
-How good the plans are has not been measured yet.
+![A suggested plan, with a checkbox for each change](docs/coach.png)
 
----
+### Question checks
 
-## Web app
+1. Code checks the format, and that the supporting quote is on the cited page.
+2. A second model call answers the question without seeing the answer. It must pick that option and no other.
+3. A third looks for an example that proves the answer wrong.
 
-A React app for the API, in `web/`: Today, practice, Plan, Chat and Notes. The cited page opens beside each answer with the quote highlighted. Select words on any page to mark them as important, confusing or not on the exam, with a comment. Marks steer recommendations and new questions, and chat sees the marks on pages it uses. It will replace the Streamlit app.
+Questions that fail are redrafted once, then dropped. These steps always run in the same order, so they are plain Python and not a graph.
 
-To try it with invented notes, without accounts or keys, run each of these in its own terminal:
+The third step was added after a trial with the real model, where a false answer got past the first two. In a small test it rejected both of two wrong answers in 6 of 6 runs, and none of three good ones. The overall error rate has not been measured.
+
+### Hybrid search
+
+Search by meaning (pgvector) misses exact names such as a lemma's, so it runs alongside Postgres full-text search, and the two are merged with reciprocal rank fusion.
+
+| Search | Right page in top 6, 25 held-back questions |
+|---|---|
+| Meaning only | 20 |
+| Keywords only | 19 |
+| Hybrid | **23** |
+
+Measured on 2026-12-24 with 309 passages from one PDF. Exact cosine similarity stood in for pgvector. The questions were drafted by a model reading the notes, and 25 is a small sample, so treat this as encouraging rather than proven. `python eval.py "course name"` runs the comparison on your own database.
+
+### Accounts and background work
+
+- **Accounts:** Supabase Auth signs users in, and the API checks each token.
+- **Separation:** every course has an owner, and someone else's course is a 404. The tests try every route as another user. Row-level security closes the tables to Supabase's public API.
+- **Slow tasks:** a separate worker reads PDFs and writes questions, from a job queue in Postgres.
+- **Limits:** upload size, pages, courses and daily use per user, set in `api/settings.py`.
+- **Your data:** `GET /me/export` returns it and `DELETE /me` removes it, including PDFs and the sign-in.
+
+## Try it
+
+Sample mode runs the real app on invented notes, with simple stand-ins for the model and sign-in. It needs no accounts or keys. You need Python 3.11 or later and Node 24.
 
 ```bash
-cd coursenotes-rag
+git clone https://github.com/RyanTandean/CourseChat.git
+cd CourseChat/coursenotes-rag
 pip install -r requirements-api.txt
 python dev_server.py
 ```
+
+In a second terminal, from the `CourseChat` folder:
 
 ```bash
 cd web
@@ -191,39 +87,66 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5173 and sign in with any password. `dev_server.py` is for your own computer only.
+Open http://localhost:5173 and sign in with any email and password. `dev_server.py` is for your own computer only.
 
-To use real accounts, start the API and worker (below) and copy `web/.env.example` to `web/.env.local`. `npm test` runs the tests and `npm run build` makes the files to host.
+## Status
 
----
+The app runs locally and is not hosted yet. The coach and question builder have been tried with the real model on the sample course.
 
-## API
+- There are no migrations. Tables are created on first use, so a later change to one needs a manual update.
+- Groq has retired the default vision model. Set `VISION_MODEL_NAME`, or leave "Read equations and diagrams in images" off when uploading.
 
-An HTTP API with accounts, used by the web app. The Streamlit app doesn't use it, and neither shows the other's courses.
+`coursenotes-rag/app.py` is the first version, a Streamlit chat app. It has no accounts, so set `DEMO_MODE=true` if you put it online, which hides uploading, deleting and the study screens.
 
-- **Accounts:** Supabase Auth signs users in, and the API checks each token. The project must use signing keys (ES256 or RS256), not the legacy shared secret.
-- **Separation:** every course has an owner, and someone else's course is a 404. `tests/test_api.py` tries every route as another user.
-- **Slow tasks:** uploads and quizzes return a job to poll, and a separate worker runs them.
-- **Limits:** upload size, pages, courses and daily use per user, set in `api/settings.py`.
-- **Your data:** `GET /me/export` returns it and `DELETE /me` removes it, including PDFs and the sign-in.
+## Stack
 
-Tables named `api_*` and LangGraph's `checkpoint*` tables are created on first use. There are no migrations yet, so a later change to a table needs a manual update.
+| Part | Uses |
+|---|---|
+| Web app | React 19, TypeScript, Vite, TanStack Query, KaTeX |
+| API and worker | FastAPI, SQLAlchemy |
+| Data | PostgreSQL with pgvector, Supabase Auth and Storage |
+| Agents | LangGraph, LangChain |
+| Model | `openai/gpt-oss-120b` on Groq |
+| Embeddings | `all-MiniLM-L6-v2`, run locally |
+| PDFs | PyMuPDF, `pymupdf4llm` |
+| Spaced review | FSRS |
 
-```bash
-docker compose up --build
+```
+coursenotes-rag/
+├── api/              # HTTP API: routes, sign-in, database, worker, coach runs
+├── rag/
+│   ├── ingest.py     # Reads PDFs into passages and embeddings
+│   ├── retriever.py  # Hybrid search and the chat agent
+│   └── study/        # Coach graph, question checks, grading, scheduling, recommendations
+├── tests/
+├── eval.py           # Compares the search methods
+└── dev_server.py     # Sample mode
+web/                  # React app
 ```
 
-Or, without Docker, run each of these in its own terminal:
+## Run it with real accounts
+
+1. In a Supabase project, run `create extension if not exists vector;` in the SQL editor and create a private storage bucket named `course-pdfs`. The project must use signing keys (ES256 or RS256), not the legacy shared secret.
+2. Copy `coursenotes-rag/.env.example` to `coursenotes-rag/.env` and `web/.env.example` to `web/.env.local`, and fill them in.
+3. Start the API and worker from `coursenotes-rag`, each in its own terminal:
 
 ```bash
-pip install -r requirements-api.txt
 uvicorn api.main:app
 python -m api.worker
 ```
 
-Then open http://localhost:8000/docs for the list of routes.
+4. Start the web app with `npm run dev`, or build it with `npm run build`.
 
----
+http://localhost:8000/docs lists the API's routes.
+
+## Tests
+
+```bash
+cd coursenotes-rag && pip install -r requirements-dev.txt && pytest
+cd ../web && npm test
+```
+
+They use fakes, so they need no accounts or keys. The database tests use SQLite unless `TEST_DATABASE_URL` points to an empty local Postgres database, which they will wipe. GitHub Actions runs both.
 
 ## Learning Highlights
 
@@ -238,84 +161,8 @@ Two approaches to RAG with LangChain agents: always-retrieve middleware (interce
 Embeddings transform unstructured text into dense vector representations where semantic similarity translates into geometric proximity in a high-dimensional space. During runtime, user queries are embedded using the same `all-MiniLM-L6-v2` model and a cosine similarity nearest-neighbor search is performed against Supabase pgvector. Migrating from local ChromaDB to pgvector highlighted the difference between SQLAlchemy-based connection strings (`postgresql+psycopg://`) and raw psycopg connection strings (`postgresql://`), and how connection pooling (port 6543) is required on managed cloud databases that restrict direct connections.
 
 **Vision enrichment for math content**
-Two separate vision-related features exist in the pipeline. At ingest time, `pymupdf4llm` skips embedded images and replaces them with placeholders — for math-heavy PDFs this means equations in images are invisible to the retriever. A vision model pass (`llama-4-scout`) transcribes each image into LaTeX at ingest time, replacing placeholders with searchable text so equations end up in the vector store. At query time, a separate feature fetches the original PDF from Supabase Storage and renders the specific source page as an image inline in the sources panel, giving the user visual context alongside the text excerpt.
+Two separate vision-related features exist in the pipeline. At ingest time, `pymupdf4llm` skips embedded images and replaces them with placeholders — for math-heavy PDFs this means equations in images are invisible to the retriever. A vision model pass transcribes each image into LaTeX at ingest time, replacing placeholders with searchable text so equations end up in the vector store. At query time, a separate feature fetches the original PDF from Supabase Storage and renders the source page beside the answer, giving the user visual context alongside the text excerpt.
 
----
+## License
 
-## Getting Started
-
-### 1. Environment Setup
-
-```bash
-git clone https://github.com/RyanTandean/CourseChat.git
-cd coursenotes-rag
-pip install -r requirements.txt
-```
-
-### 2. Configuration
-
-Create a `.env` file with the following:
-
-```
-GROQ_API_KEY=your_groq_api_key
-SUPABASE_CONNECTION_STRING=postgresql+psycopg://postgres.xxxx:password@aws-0-region.pooler.supabase.com:6543/postgres
-SUPABASE_DB_URL=postgresql://postgres.xxxx:password@aws-0-region.pooler.supabase.com:6543/postgres
-SUPABASE_URL=https://xxxx.supabase.co
-SUPABASE_SERVICE_KEY=your_supabase_service_role_key
-HF_TOKEN=your_huggingface_token
-```
-
-Model names have defaults in `rag/config.py`. To change one, set `GROQ_MODEL_NAME`, `VISION_MODEL_NAME` or `EMBEDDING_MODEL_NAME` in `.env`. The default vision model has been retired by Groq, so set `VISION_MODEL_NAME` or turn off "Read equations in images" when uploading.
-
-Supabase setup: enable the `vector` extension in your project's SQL editor (`create extension if not exists vector;`), create a private storage bucket named `course-pdfs`. LangChain creates the embedding tables automatically on first ingest.
-
-Set `DEMO_MODE=true` on a public deployment to hide upload and delete. There are no accounts yet, so every visitor shares the same courses.
-
-### 3. Run the Application
-
-```bash
-streamlit run app.py
-```
-
-### Tests
-
-The tests use fakes, so they need no accounts or API keys:
-
-```bash
-pip install -r requirements-dev.txt
-pytest
-```
-
-The database tests use SQLite. To run them on Postgres, set `TEST_DATABASE_URL` to an empty local database, which they will wipe.
-
-GitHub Actions runs them on every push and pull request.
-
-### 4. CLI Demo
-
-Terminal-based demo for exercising the model flow without the browser UI:
-
-```bash
-python test_cli.py
-```
-
-### 5. Evaluation
-
-Checks whether search finds a page that answers each question, in a course that holds `Enumeration-1.pdf`:
-
-```bash
-python eval.py "course name"
-```
-
-| Search | Right page in top 6, 25 held-back questions |
-|---|---|
-| Meaning only | 20 |
-| Keywords only | 19 |
-| Hybrid | **23** |
-
-Measured on 2026-12-24 with 309 passages from one PDF. Keyword search ran on Postgres, and exact cosine similarity stood in for pgvector. The questions were drafted by a model reading the notes, and 25 is a small sample, so treat this as encouraging rather than proven.
-
----
-
-## Roadmap
-
-- Cross-encoder reranking for improved answer quality
+See [LICENSE](LICENSE).

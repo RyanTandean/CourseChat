@@ -38,7 +38,7 @@ jobs:
       - run: pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
       - run: pytest
       - name: Database tests on Postgres
-        run: pytest tests/test_api.py tests/test_study.py
+        run: pytest tests/test_api.py tests/test_study.py tests/test_coach.py tests/test_search.py
         env:
           TEST_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
 
