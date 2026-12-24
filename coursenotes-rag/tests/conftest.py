@@ -19,8 +19,10 @@ os.environ.update({
     "DEMO_MODE": "false",
 })
 
-import langchain_huggingface
+import sys
+
 import supabase
 
-langchain_huggingface.HuggingFaceEmbeddings = MagicMock(name="HuggingFaceEmbeddings")
+# replaced whole, because importing it loads PyTorch
+sys.modules["langchain_huggingface"] = MagicMock(name="langchain_huggingface")
 supabase.create_client = MagicMock(name="create_client")

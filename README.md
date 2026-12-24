@@ -93,6 +93,7 @@ coursenotes-rag/
 │   ├── retriever.py        # Agent setup, retrieve_context tool, build_chain()
 │   ├── history.py          # Per-course conversation persistence + Supabase queries
 │   ├── config.py           # Shared constants
+│   ├── storage.py          # Supabase Storage client
 │   └── study/              # Study loop
 │       ├── quiz.py         # Builds questions and checks each one
 │       ├── grading.py      # Grades answers
@@ -106,7 +107,7 @@ coursenotes-rag/
 │   ├── notes/              # Local PDF cache (gitignored, sourced from Supabase Storage)
 │   └── conversations/      # Per-course chat history JSON files (gitignored)
 ├── .streamlit/
-│   └── config.toml         # Disables file watcher noise
+│   └── config.toml         # Light and dark colours, server settings
 ├── requirements.txt        # Pinned runtime dependencies
 ├── .env.example
 └── README.md
@@ -181,7 +182,7 @@ SUPABASE_SERVICE_KEY=your_supabase_service_role_key
 HF_TOKEN=your_huggingface_token
 ```
 
-Model names have defaults in `rag/config.py`. To change one, set `GROQ_MODEL_NAME`, `VISION_MODEL_NAME` or `EMBEDDING_MODEL_NAME` in `.env`. The default vision model has been retired by Groq, so set `VISION_MODEL_NAME` or turn vision enrichment off when uploading.
+Model names have defaults in `rag/config.py`. To change one, set `GROQ_MODEL_NAME`, `VISION_MODEL_NAME` or `EMBEDDING_MODEL_NAME` in `.env`. The default vision model has been retired by Groq, so set `VISION_MODEL_NAME` or turn off "Read equations in images" when uploading.
 
 Supabase setup: enable the `vector` extension in your project's SQL editor (`create extension if not exists vector;`), create a private storage bucket named `course-pdfs`. LangChain creates the embedding tables automatically on first ingest.
 
@@ -201,6 +202,8 @@ The tests use fakes, so they need no accounts or API keys:
 pip install -r requirements-dev.txt
 pytest
 ```
+
+GitHub Actions runs them on every push and pull request.
 
 ### 4. CLI Demo
 

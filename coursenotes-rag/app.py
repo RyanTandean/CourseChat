@@ -5,13 +5,13 @@
 
 import streamlit as st
 import os
-from rag.retriever import build_chain
-from rag.ingest import ingest_pdf, _supabase, STORAGE_BUCKET
+# rag.retriever and rag.ingest are imported where they are used. They load PyTorch and
+# the embedding model, which left the page blank for many seconds before anything showed.
 from rag.history import load_history, save_history, clear_history, list_courses, list_files, delete_file
+from rag.storage import bucket
 from rag.study import store as study_store, views as study_views
 import tempfile
 import re
-import fitz  # PyMuPDF — used to render PDF pages as images for the sources panel
 from rag.config import DEMO_MODE, PDF_STORAGE_PATH
 
 # strip_markdown is currently unused — was previously used to flatten excerpt text
@@ -135,12 +135,14 @@ def render_pdf_page(source_filename: str, page_number: int) -> bytes | None:
         PNG image bytes, or None if the PDF can't be found or rendering fails.
         Callers should check for None and skip st.image() gracefully.
     """
+    import fitz  # PyMuPDF — slow to load, so only when a page is shown
+
     pdf_path = os.path.join(PDF_STORAGE_PATH, source_filename)
 
     # fetch from Supabase Storage if not cached locally
     if not os.path.exists(pdf_path):
         try:
-            pdf_bytes = _supabase.storage.from_(STORAGE_BUCKET).download(source_filename)
+            pdf_bytes = bucket().download(source_filename)
             os.makedirs(PDF_STORAGE_PATH, exist_ok=True)
             with open(pdf_path, "wb") as f:
                 f.write(pdf_bytes)
@@ -172,27 +174,18 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# Colours live in .streamlit/config.toml so that light and dark mode both work.
+# This only sets the reading width and fixes the places where text was too faint.
 st.markdown("""
 <style>
-    .stApp { background-color: #0f1117; }
-    [data-testid="stSidebar"] { background-color: #1a1d27; border-right: 1px solid #2d3148; }
-    [data-testid="stChatMessage"] { background-color: #1a1d27; border-radius: 8px; margin-bottom: 8px; }
-    [data-testid="stExpander"] { background-color: #12151f; border: 1px solid #2d3148; border-radius: 6px; }
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-
-    /* welcome screen */
-    .welcome-container {
-        display: flex; flex-direction: column; align-items: center;
-        justify-content: center; height: 65vh; gap: 12px;
+    [data-testid="stMainBlockContainer"] { max-width: 60rem; padding-top: 4rem; }
+    button[data-testid="stBaseButton-segmented_controlActive"] {
+        background-color: #237a64 !important; border-color: #237a64 !important; color: #ffffff !important;
     }
-    .welcome-title { font-size: 1.8rem; font-weight: 600; color: #e0e0e0; margin: 0; }
-    .welcome-sub { color: #666; font-size: 0.95rem; margin: 0; }
-    .suggestion-row { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
-    .suggestion-chip {
-        background: #1a1d27; border: 1px solid #2d3148; border-radius: 20px;
-        padding: 8px 16px; color: #aaa; font-size: 0.85rem; cursor: pointer;
-    }
+    /* Streamlit fades captions to a grey that is too light to read comfortably */
+    [data-testid="stCaptionContainer"] { color: inherit !important; opacity: 0.78; }
+    [data-testid="stMarkdownContainer"] blockquote { color: inherit; opacity: 1; }
+    button[data-testid="stBaseButton-segmented_controlActive"] p { font-weight: 600; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -213,6 +206,9 @@ if "agents" not in st.session_state:
 # list of courses, for course sidebar
 if "courses" not in st.session_state:
     st.session_state.courses = list_courses()
+    # with a single course there is nothing to choose
+    if st.session_state.active_course is None and len(st.session_state.courses) == 1:
+        st.session_state.active_course = st.session_state.courses[0]
 
 ################# helpers #######################
 def get_agent(course_name: str):
@@ -233,7 +229,9 @@ def get_agent(course_name: str):
     """
     if course_name not in st.session_state.agents:
         try:
-            agent, db = build_chain(collection_name=course_name)
+            with st.spinner("Loading the assistant. The first time can take a minute..."):
+                from rag.retriever import build_chain
+                agent, db = build_chain(collection_name=course_name)
             st.session_state.agents[course_name] = (agent, db)
         except Exception as e:
             # build_chain can fail if:
@@ -287,170 +285,174 @@ def delete_course(course_name: str):
 
 ############## sidebar #############
 
-# streamlit object that renders a collapsible panel on the left side of the page
-# 'with' keyword from python; everything indented in the block belongs to this container
-# Basically simplifies resource management with setup and cleanup
-with st.sidebar:
-    st.markdown("## CourseChat")
-    st.divider()
+@st.dialog("Delete course?")
+def confirm_delete_course(course: str):
+    st.markdown(f"This deletes **{course}**: its notes, questions, answers and chat. You can't undo it.")
+    if st.button("Delete course", type="primary"):
+        delete_course(course)
+        st.rerun()
 
-    if not DEMO_MODE:
-        st.markdown("**New Course**")
-        new_course = st.text_input("Course name", placeholder="e.g. CS241", label_visibility="collapsed")
-        uploaded_files = st.file_uploader(
-            "Upload notes (PDF)",
-            type=["pdf"],
-            accept_multiple_files=True,
-            label_visibility="collapsed"
-        )
+@st.dialog("Remove file?")
+def confirm_remove_file(course: str, filename: str):
+    st.markdown(f"This removes **{filename}** from {course}, with its questions and answers. You can't undo it.")
+    if st.button("Remove file", type="primary"):
+        delete_file(course, filename)
+        forget_study_data(course, filename)
+        # evict the cached agent, which still points to the old collection
+        st.session_state.agents.pop(course, None)
+        st.rerun()
 
-        # vision enrichment toggle — shown next to the uploader so the user can
-        # decide before clicking Upload & Index.
-        # on: Groq vision model describes embedded images (equations, diagrams) — slower
+def add_notes():
+    """The upload form. Uses a form so typing a name does not rerun the page."""
+    with st.form("add_notes", border=False):
+        new_course = st.text_input(
+            "Course name", placeholder="e.g. CS241", value=st.session_state.active_course or "",
+            help="Use an existing course's name to add files to it."
+        ).strip()
+        uploaded_files = st.file_uploader("Notes (PDF)", type=["pdf"], accept_multiple_files=True)
+        # on: a vision model describes embedded images (equations, diagrams) — slower
         # off: image placeholders stay in the index — faster, fine for non-math PDFs
         use_vision = st.checkbox(
-            "Vision enrichment (math PDFs)",
+            "Read equations in images",
             value=True,
-            help="Uses AI vision to extract equations from images. Adds ~2s per image. Turn off for non-math PDFs."
+            help="Adds about 2 seconds per image. Turn it off for notes without maths."
         )
+        submitted = st.form_submit_button("Upload", type="primary", width="stretch")
 
-        if st.button("Upload & Index", use_container_width=True, type="primary"):
-            if not new_course:
-                st.error("Enter a course name first.")
-            elif not uploaded_files:
-                st.error("Upload at least one PDF.")
-            else:
-                with st.spinner(f"Indexing {len(uploaded_files)} file(s)..."):
-                    # track which files succeeded, were skipped, and which failed
-                    failed = []
-                    skipped = []
-                    for uploaded_file in uploaded_files:
-                        try:
-                            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-                                tmp.write(uploaded_file.read())
-                                tmp_path = tmp.name
-                            _, was_skipped, _ = ingest_pdf(tmp_path, collection_name=new_course, original_filename=uploaded_file.name, use_vision=use_vision)
-                            os.unlink(tmp_path)
-                            if was_skipped:
-                                skipped.append(uploaded_file.name)
-                        except Exception as e:
-                            if os.path.exists(tmp_path):
-                                os.unlink(tmp_path)
-                            failed.append((uploaded_file.name, str(e)))
+    if not submitted:
+        return
+    if not new_course:
+        st.error("Enter a course name first.")
+        return
+    if not uploaded_files:
+        st.error("Choose at least one PDF.")
+        return
 
-                if failed:
-                    for filename, error in failed:
-                        st.error(f"Failed to index {filename}: {error}")
-                else:
-                    if skipped:
-                        for filename in skipped:
-                            st.info(f"{filename} was already indexed — skipped.")
-                    if new_course not in st.session_state.courses:
-                        st.session_state.courses.append(new_course)
-                        save_history(new_course, [])
-                    if len(skipped) < len(uploaded_files):
-                        st.success(f"Ready — {new_course} indexed.")
-                    study_views.forget_passages(new_course)
-                    switch_course(new_course)
-                    st.rerun()
+    failed, skipped = [], []
+    with st.spinner(f"Reading {len(uploaded_files)} file(s). This can take a few minutes..."):
+        from rag.ingest import ingest_pdf
+        for uploaded_file in uploaded_files:
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+                    tmp.write(uploaded_file.read())
+                    tmp_path = tmp.name
+                _, was_skipped, _ = ingest_pdf(
+                    tmp_path, collection_name=new_course,
+                    original_filename=uploaded_file.name, use_vision=use_vision
+                )
+                if was_skipped:
+                    skipped.append(uploaded_file.name)
+            except Exception as e:
+                failed.append((uploaded_file.name, str(e)))
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
 
-        st.divider()
+    added = len(uploaded_files) - len(failed) - len(skipped)
+    if new_course not in st.session_state.courses and (added or skipped):
+        st.session_state.courses.append(new_course)
+        save_history(new_course, [])
+    study_views.forget_passages(new_course)
+    for filename, error in failed:
+        st.error(f"Could not add {filename}: {error}")
+    if not failed:
+        # shown after the rerun, which would otherwise wipe it
+        st.session_state.notice = f"Added {added} file(s) to {new_course}." + (
+            f" Skipped {', '.join(skipped)}, already in this course." if skipped else ""
+        )
+        switch_course(new_course)
+        st.rerun()
 
-    st.markdown("**Courses**")
-    if not st.session_state.courses:
-        st.caption("No courses yet.")
-    else:
-        for course in st.session_state.courses:
-            col1, col2 = st.columns([4, 1])
-            with col1:
-                is_active = st.session_state.active_course == course
-                if st.button(
-                    course,
-                    key=f"course_{course}",
-                    use_container_width=True,
-                    type="primary" if is_active else "secondary"
-                ):
-                    switch_course(course)
-                    st.rerun()
-            with col2:
-                if not DEMO_MODE and st.button("✕", key=f"delete_{course}", help=f"Delete {course}"):
-                    delete_course(course)
-                    st.rerun()
+with st.sidebar:
+    st.markdown("## CourseChat")
 
-    if st.session_state.active_course:
-        st.divider()
+    if st.session_state.courses:
+        active = st.session_state.active_course
+        chosen = st.radio(
+            "Course", st.session_state.courses,
+            index=st.session_state.courses.index(active) if active in st.session_state.courses else None
+        )
+        if chosen and chosen != active:
+            switch_course(chosen)
+            st.rerun()
 
-        # ── Indexed files ─────────────────────────────────────────────────────
-        # Show every PDF currently indexed for the active course.
-        # Each file has an ✕ button that deletes only that file's chunks from
-        # ChromaDB and removes the saved PDF — leaving other files intact.
-        # The cached agent is evicted so the next query rebuilds against the
-        # updated collection rather than serving stale vectors.
-        with st.expander("Indexed files"):
-            files = list_files(st.session_state.active_course)
+    if not DEMO_MODE:
+        with st.expander("Add notes", icon=":material/upload_file:", expanded=not st.session_state.courses):
+            add_notes()
+
+    if active_course := st.session_state.active_course:
+        with st.expander("Manage course", icon=":material/settings:"):
+            files = list_files(active_course)
             if not files:
-                st.caption("No files indexed yet.")
-            else:
-                for fname in files:
-                    col_f, col_x = st.columns([5, 1])
-                    with col_f:
-                        st.caption(fname)
-                    with col_x:
-                        if not DEMO_MODE and st.button("✕", key=f"delfile_{fname}", help=f"Remove {fname}"):
-                            delete_file(st.session_state.active_course, fname)
-                            forget_study_data(st.session_state.active_course, fname)
-                            # evict cached agent — its db reference now points to
-                            # a collection that no longer has this file's vectors
-                            if st.session_state.active_course in st.session_state.agents:
-                                del st.session_state.agents[st.session_state.active_course]
-                            st.rerun()
-
-        with st.expander("Settings"):
-            if st.button("Clear conversation", use_container_width=True):
-                clear_history(st.session_state.active_course)
+                st.caption("No files yet.")
+            for fname in files:
+                st.markdown(fname)
+                if not DEMO_MODE and st.button("Remove file", key=f"delfile_{fname}", help=f"Remove {fname}"):
+                    confirm_remove_file(active_course, fname)
+            if st.button("Clear chat", width="stretch"):
+                clear_history(active_course)
                 st.rerun()
+            if not DEMO_MODE and st.button("Delete course", width="stretch"):
+                confirm_delete_course(active_course)
 
 ####################### main panel ######################
 # Today and Plan are the study loop (rag/study), Chat is the original assistant.
 # The public demo only gets Chat: visitors share one course, so they would overwrite
 # each other's answers and use up the model quota.
 view = "Chat"
-if st.session_state.active_course and not DEMO_MODE:
-    view = st.segmented_control(
-        "View", ["Today", "Plan", "Chat"], default="Today", required=True,
-        key="view", label_visibility="collapsed"
-    )
+if st.session_state.active_course:
+    st.title(st.session_state.active_course)
+    if notice := st.session_state.pop("notice", None):
+        st.success(notice)
+    if not DEMO_MODE:
+        view = st.segmented_control(
+            "View", ["Today", "Plan", "Chat"], default="Today", required=True,
+            key="view", label_visibility="collapsed"
+        )
+
+def show_sources(sources: list[dict], key: str):
+    """List an answer's sources. Pages are drawn only on request, since each is slow."""
+    with st.expander(f"Sources ({len(sources)})"):
+        for i, src in enumerate(sources):
+            section = f", {src['section']}" if src.get("section") else ""
+            st.markdown(f"**{src['source']}**, page {src['page']}{section}")
+            if src.get("excerpt"):
+                # markdown keeps pymupdf4llm's bullets, bold and headers
+                st.markdown(src["excerpt"])
+            if st.toggle(f"Show page {src['page']}", key=f"page_{key}_{i}"):
+                page_img = render_pdf_page(src["source"], src["page"])
+                if page_img:
+                    st.image(page_img, caption=f"{src['source']}, page {src['page']}", width="stretch")
+                else:
+                    st.caption("The page image is not available.")
 
 # if no course selected, show welcome screen, otherwise show the chosen view
 if st.session_state.active_course is None:
-    st.markdown("""
-    <div class='welcome-container'>
-        <p class='welcome-title'>What do you want to study?</p>
-        <p class='welcome-sub'>Select a course from the sidebar or add a new one to get started.</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.title("Study from your own notes")
+    st.markdown(
+        "1. **Add notes** in the sidebar, as PDFs.\n"
+        "2. **Set your exam date** and mark what you have covered.\n"
+        "3. **Practise a little each day.** Every question shows the page it came from."
+        if not DEMO_MODE else "Choose a course in the sidebar to ask questions about its notes."
+    )
 elif view != "Chat":
     study_views.render(st.session_state.active_course, view, normalise_latex, render_pdf_page)
 else:
     course = st.session_state.active_course
     history = load_history(course)
 
-    # empty conversation state — show centered prompt like Claude
+    # empty conversation: offer questions to start with
     if not history:
-        st.markdown(f"""
-        <div class='welcome-container'>
-            <p class='welcome-title'>Ask me anything about {course}</p>
-            <p class='welcome-sub'>Your questions are grounded in your uploaded notes.</p>
-            <div class='suggestion-row'>
-                <span class='suggestion-chip'>Summarize key concepts</span>
-                <span class='suggestion-chip'>Explain a definition</span>
-                <span class='suggestion-chip'>Walk me through an example</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.header("Ask about your notes")
+        st.markdown("Answers come from the notes you uploaded, and show their sources.")
+        with st.container(horizontal=True):
+            for suggestion in ("Summarize the key concepts", "Explain an important definition", "Walk me through an example"):
+                if st.button(suggestion):
+                    st.session_state.suggestion = suggestion
 
     # render every past message on every rereun, for a conversation to "persist"
-    for msg in history:
+    for position, msg in enumerate(history):
         with st.chat_message(msg["role"]):
             # Normalise LaTeX delimiters before rendering so that math from
             # previous conversations displays correctly on reload.
@@ -458,28 +460,13 @@ else:
             # no math, and correct if they typed a \(...\) expression.
             st.markdown(normalise_latex(msg["content"]))
             if msg.get("sources"):
-                with st.expander("Sources"):
-                    for src in msg["sources"]:
-                        st.markdown(f"**{src['source']}** — page {src['page']} — *{src['section']}*")
-                        if src.get("excerpt"):
-                            # render the excerpt as markdown so pymupdf4llm's extracted
-                            # formatting (bullet points, bold, headers) displays correctly
-                            st.markdown(src["excerpt"])
-                        # render the actual PDF page as an image so the user can see
-                        # the original layout, diagrams, and any visual context.
-                        # render_pdf_page returns None if the PDF isn't available —
-                        # silently skips the image rather than showing an error.
-                        page_img = render_pdf_page(src["source"], src["page"])
-                        if page_img:
-                            with st.expander(f"Page {src['page']} image"):
-                                st.image(page_img, width="stretch")
-                        st.divider()
+                show_sources(msg["sources"], key=f"{course}_{position}")
 
     # chat input
     # st.chat_input will be None most of the reruns that occur (clicking buttons that don't submit a user message)
     # Otherwise, this entire block runs
-    # Walrus operator ':=' checks if st.chat_input is truthy, then assigns it to prompt
-    if prompt := st.chat_input(f"Ask about {course}..."):
+    typed = st.chat_input(f"Ask about {course}...")
+    if prompt := typed or st.session_state.pop("suggestion", None):
 
         # technically renders user messages as markdown if possible before sending to LLM
         # I think it's fine as it is right now, but worth noting if theres problems on this side,
@@ -569,45 +556,23 @@ else:
 
                 sources = []
                 if final_state:
-                    # need to dig out the source documents out of the agent's full message history
-                    # recall we embedded the source documents as part of messages
+                    # retriever.py returns the matching Documents as each tool message's
+                    # artifact. The agent may search more than once, so read all of them,
+                    # and list each page only once.
+                    seen = set()
                     for msg in final_state["messages"]:
-                        # source = tool result, artifact field exists, and is not empty
-                        # back in retriever.py, tool was decorated with
-                        #   1. content: serialized test LLM sees as context
-                        #   2. artifact: the actual document Objects which has the meta data for source display
-                        if msg.type == "tool" and hasattr(msg, "artifact") and msg.artifact:
-                            # Deduplication
-                            # Multiple chunks can come from the same page so 'seen' as a set
-                            # keeps track of sources such that duplicates are skipped
-                            seen = set()
-                            for doc in msg.artifact:
-                                key = (doc.metadata.get("source"), doc.metadata.get("page"))
-                                if key not in seen:
-                                    seen.add(key)
-                                    sources.append({
-                                        "source": doc.metadata.get("source", "unknown"),
-                                        "page": doc.metadata.get("page", "?"),
-                                        "section": doc.metadata.get("section", ""),
-                                        "excerpt": doc.page_content[:300].strip()
-                                    })
-                            break # stops after finding the first tool message, don't scan further
-
-                # Rendering sources
-                if sources:
-                    with st.expander("Sources"): # collapsible "Sources" panel
-                        for src in sources:
-                            st.markdown(f"**{src['source']}** — page {src['page']} — *{src['section']}*")
-                            # render the excerpt as markdown so pymupdf4llm's extracted
-                            # formatting (bullet points, bold, headers) displays correctly
-                            st.markdown(src["excerpt"])
-                            # render the actual PDF page as an image — gives visual context
-                            # alongside the text excerpt. silently skipped if PDF unavailable.
-                            page_img = render_pdf_page(src["source"], src["page"])
-                            if page_img:
-                                with st.expander(f"Page {src['page']} image"):
-                                    st.image(page_img, width="stretch")
-                            st.divider() # big horizontal line
+                        if msg.type != "tool" or not getattr(msg, "artifact", None):
+                            continue
+                        for doc in msg.artifact:
+                            key = (doc.metadata.get("source"), doc.metadata.get("page"))
+                            if key not in seen:
+                                seen.add(key)
+                                sources.append({
+                                    "source": doc.metadata.get("source", "unknown"),
+                                    "page": doc.metadata.get("page", "?"),
+                                    "section": doc.metadata.get("section", ""),
+                                    "excerpt": doc.page_content[:300].strip()
+                                })
 
             # Append history — only for a real answer. Saving a failed turn would send
             # an empty assistant message back to the model on every later question.
@@ -618,5 +583,6 @@ else:
                 # conversion on \(...\) strings that would have been doubly converted.
                 history.append({"role": "assistant", "content": normalise_latex(full_response), "sources": sources})
                 save_history(course, history) # saving convo to disk as a JSON file
+                st.rerun()  # draws the answer from history, with its sources
             # TODO: right now everything is being saved locally, should consider deploying, using the hosted options
             # Might be easier than I think since streamlit, ChromaDB, etc surely has options for this

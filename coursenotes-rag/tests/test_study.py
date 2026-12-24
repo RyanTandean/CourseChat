@@ -351,6 +351,7 @@ def test_mastery(scores, level):
 @pytest.mark.parametrize("covered_days_ago, days_left, expected", [
     ([], 10, "Not enough data"), ([3], 10, "Not enough data"),
     ([14, 10, 7, 3], 28, "On track"), ([20], 7, "Behind"),
+    ([9, 9, 9, 9], 28, "On track"),  # the first day counts
 ])
 def test_pace(covered_days_ago, days_left, expected):
     sections = [{"id": i, "coverage": "covered", "covered_at": NOW - timedelta(days=d)}
@@ -426,7 +427,7 @@ def test_daily_session_from_start_to_finish(app, monkeypatch):
     assert len(store.list_questions("MATH239")) == 2
 
     button(app, "Start: 2 questions").click().run()
-    app.radio[0].set_value("equal")
+    app.main.radio[0].set_value("equal")
     button(app, "Check answer").click().run()
     assert not app.exception
     assert [e.value for e in app.error] == ["Incorrect"]
@@ -473,7 +474,7 @@ def test_bad_question_is_removed_with_its_answer(app):
     add_course()
     app.run()
     button(app, "Start: 1 question").click().run()
-    app.radio[0].set_value("b")
+    app.main.radio[0].set_value("b")
     button(app, "Check answer").click().run()
     button(app, "Bad question").click().run()
     assert not app.exception

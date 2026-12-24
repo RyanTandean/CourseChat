@@ -1,2 +1,35 @@
 [server]
 fileWatcherType = "none"
+
+[client]
+toolbarMode = "viewer"
+
+# Colours follow the visitor's light or dark setting. Change them here rather than
+# with CSS in app.py, so text and background always change together.
+# tests/test_theme.py checks that the text stays readable.
+[theme]
+primaryColor = "#237a64"
+baseRadius = "0.5rem"
+headingFontSizes = ["1.9rem", "1.35rem", "1.1rem"]
+
+[theme.light]
+backgroundColor = "#fbfcfa"
+secondaryBackgroundColor = "#edf1ee"
+textColor = "#101814"
+redTextColor = "#9c2b30"
+yellowTextColor = "#735200"
+greenTextColor = "#14613a"
+blueTextColor = "#004a8f"
+
+[theme.light.sidebar]
+backgroundColor = "#f1f5f2"
+secondaryBackgroundColor = "#e4eae6"
+
+[theme.dark]
+backgroundColor = "#121614"
+secondaryBackgroundColor = "#202724"
+textColor = "#e9eeeb"
+
+[theme.dark.sidebar]
+backgroundColor = "#191f1c"
+secondaryBackgroundColor = "#28302c"

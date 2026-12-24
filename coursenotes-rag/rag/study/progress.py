@@ -148,7 +148,7 @@ def _pace(covered, left, days, today) -> str:
     marked = [local_day(s["covered_at"]) for s in covered if s["covered_at"]]
     if not marked or (today - min(marked)).days < 7:
         return "Not enough data yet to judge your pace. It needs a week of progress."
-    window = min(PACE_DAYS, (today - min(marked)).days)
+    window = min(PACE_DAYS, (today - min(marked)).days + 1)  # counts the first day
     recent = sum(day > today - timedelta(days=window) for day in marked)
     pace, needed = recent / window * 7, left / days * 7
     verdict = "On track" if pace >= needed else "Behind"

@@ -61,8 +61,7 @@ def _load_sections(course: str) -> list[dict]:
 
 def _today(course, exam_date, sections, questions, attempts, format_math) -> None:
     today = date.today()
-    st.subheader("Today")
-    st.caption(progress.plan(sections, attempts, exam_date, today).status)
+    st.markdown(progress.plan(sections, attempts, exam_date, today).status)
     if message := st.session_state.pop("study_message", None):
         st.info(format_math(message))
 
@@ -70,14 +69,16 @@ def _today(course, exam_date, sections, questions, attempts, format_math) -> Non
     ids = progress.session_ids(study_now)
     if ids:
         minutes = progress.session_minutes(len(ids))
-        if st.button(f"Start: {len(ids)} questions, about {minutes} min", type="primary"):
+        if st.button(f"Start: {len(ids)} questions, about {minutes} min", type="primary", key="start"):
             _start(course, ids)
     elif not study_now:
         if any(s["coverage"] == "covered" for s in sections):
-            st.success("Nothing left for today.")
+            st.success("Nothing left for today.", icon=":material/check:")
         else:
             st.info("Open Plan and mark the sections you have covered. They will show up here.")
 
+    if study_now:
+        st.header("Study next")
     for row in study_now:
         _row(course, row, questions, format_math)
     if later:
@@ -88,20 +89,20 @@ def _today(course, exam_date, sections, questions, attempts, format_math) -> Non
 
 def _row(course, row, questions, format_math) -> None:
     section = row.section
-    text, practise, make = st.columns([6, 2, 2])
-    with text:
+    count = len(row.question_ids)
+    with st.container(border=True):
         st.markdown(f"**{format_math(section['title'])}**")
-        st.caption(f"{row.reason} · {section['source']}, pages {section['start_page']}–{section['end_page']}")
-    with practise:
-        if row.question_ids and st.button(
-            f"Practise {len(row.question_ids)}", key=f"practise_{section['id']}", width="stretch"
-        ):
-            _start(course, row.question_ids)
-    with make:
-        if section["coverage"] != "excluded" and st.button(
-            "Make questions", key=f"make_{section['id']}", width="stretch"
-        ):
-            _make_questions(course, section, questions)
+        st.markdown(row.reason)
+        st.caption(f"{section['source']}, pages {section['start_page']}–{section['end_page']}")
+        with st.container(horizontal=True):
+            if count and st.button(
+                f"Practise {count} question{'' if count == 1 else 's'}", key=f"practise_{section['id']}"
+            ):
+                _start(course, row.question_ids)
+            if section["coverage"] != "excluded" and st.button(
+                "Make questions", key=f"make_{section['id']}"
+            ):
+                _make_questions(course, section, questions)
 
 
 def _make_questions(course, section, questions) -> None:
@@ -135,7 +136,6 @@ def _start(course, ids) -> None:
 def _next(practice) -> None:
     practice["position"] += 1
     practice["result"] = None
-    st.rerun()
 
 
 def _practice(course, exam_date, questions, format_math, render_page) -> None:
@@ -143,7 +143,7 @@ def _practice(course, exam_date, questions, format_math, render_page) -> None:
     by_id = {q["id"]: q for q in questions}
     if practice["position"] >= len(practice["ids"]):
         scores = practice["scores"]
-        st.subheader("Session finished")
+        st.header("Session finished")
         st.markdown(f"{scores.count(1.0)} of {len(scores)} correct.")
         if st.button("Back to Today", type="primary"):
             _end()
@@ -152,8 +152,11 @@ def _practice(course, exam_date, questions, format_math, render_page) -> None:
     question = by_id.get(practice["ids"][practice["position"]])
     if question is None:  # removed since the session started
         _next(practice)
+        st.rerun()
 
-    st.caption(f"Question {practice['position'] + 1} of {len(practice['ids'])}")
+    total = len(practice["ids"])
+    st.header(f"Question {practice['position'] + 1} of {total}")
+    st.progress(practice["position"] / total)
     st.markdown(format_math(question["question"]))
     if practice["result"] is None:
         _ask(course, exam_date, practice, question, format_math)
@@ -171,8 +174,11 @@ def _end() -> None:
 def _ask(course, exam_date, practice, question, format_math) -> None:
     with st.form(f"answer_{question['id']}"):
         if question["options"]:
+            # the letter gives answers that are only maths a name a screen reader can say
+            letters = dict(zip(question["options"], "ABCD"))
             response = st.radio("Your answer", question["options"], index=None,
-                                format_func=format_math, label_visibility="collapsed")
+                                format_func=lambda o: f"{letters.get(o, '')}. {format_math(o)}",
+                                label_visibility="collapsed")
         else:
             response = st.text_area("Your answer", placeholder="One or two sentences")
         submitted = st.form_submit_button("Check answer", type="primary")
@@ -216,50 +222,45 @@ def _show_result(exam_date, practice, question, format_math, render_page) -> Non
 
     st.caption(f"Source: {question['source']}, page {question['page']}")
     st.markdown("> " + question["quote"].replace("\n", "\n> "))
-    with st.expander("See the page"):
+    if st.toggle(f"Show page {question['page']}", key=f"see_{question['id']}"):
         image = render_page(question["source"], question["page"])
         if image:
-            st.image(image, width="stretch")
+            st.image(image, caption=f"{question['source']}, page {question['page']}", width="stretch")
         else:
             st.caption("The page image is not available.")
 
-    following, disagree, remove = st.columns(3)
-    with following:
-        if st.button("Next", type="primary", width="stretch"):
-            _next(practice)
-    with disagree:
-        if result["score"] < 1 and st.button(
-            "I disagree", help="Count this answer as correct", width="stretch"
-        ):
+    with st.container(horizontal=True):
+        st.button("Next", type="primary", on_click=_next, args=(practice,))
+        if result["score"] < 1 and st.button("I disagree", help="Count this answer as correct"):
             store.overrule(result["attempt"], exam_date)
             result.update(score=1.0, feedback="You overruled the grade.")
             practice["scores"][-1] = 1.0
             st.rerun()
-    with remove:
-        if st.button("Bad question", help="Never ask this again, and ignore the answer", width="stretch"):
+        if st.button("Bad question", help="Never ask this again, and ignore the answer"):
             store.remove_question(question["id"])
             practice["scores"].pop()
             _next(practice)
+            st.rerun()
 
 
 # ── Plan ─────────────────────────────────────────────────────────────────────
 
 def _plan(course, exam_date, sections, attempts) -> None:
-    st.subheader("Plan")
     chosen = st.date_input("Exam date", value=exam_date, key=f"exam_{course}")
     if chosen != exam_date:
         store.set_exam_date(course, chosen)
         st.rerun()
 
     plan = progress.plan(sections, attempts, exam_date, date.today())
-    st.markdown(f"**{plan.status}**")
+    st.header("Progress")
+    st.markdown(plan.status)
     if plan.pace:
-        st.caption(plan.pace)
+        st.markdown(plan.pace)
     total = max(plan.total, 1)
     st.progress(plan.covered / total, text=f"Covered: {plan.covered} of {plan.total}")
     st.progress(plan.solid / total, text=f"Solid: {plan.solid} of {plan.total}")
 
-    st.markdown("**Mark several at once**")
+    st.header("Sections")
     by_id = {s["id"]: s for s in sections}
     pick, button = st.columns([4, 1], vertical_alignment="bottom")
     with pick:
@@ -268,12 +269,11 @@ def _plan(course, exam_date, sections, attempts) -> None:
             format_func=lambda i: "{title} ({source}, page {start_page})".format(**by_id[i]),
         )
     with button:
-        if st.button("Mark covered", disabled=last is None, width="stretch"):
+        if st.button("Mark covered", disabled=last is None):
             for section in sections_up_to(sections, by_id[last]):
                 store.update_section(section["id"], coverage="covered")
             _reset_table()
 
-    st.markdown("**Sections**")
     st.caption("You can edit the title, coverage and mark. Level comes only from your answers.")
     rows = [
         {

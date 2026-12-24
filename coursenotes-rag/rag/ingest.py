@@ -48,9 +48,9 @@ import os
 import re
 import base64
 import time
-from supabase import create_client, Client
 from rag.config import EMBEDDING_MODEL_NAME, VISION_MODEL_NAME
 from rag.history import is_file_indexed
+from rag.storage import bucket
 
 load_dotenv()
 # authenticates with HuggingFace Hub to get higher rate limits when downloading the embedding model.
@@ -58,15 +58,6 @@ os.environ["HUGGINGFACEHUB_API_TOKEN"] = os.getenv("HF_TOKEN", "")
 
 CONNECTION_STRING = os.getenv("SUPABASE_CONNECTION_STRING", "")
 NOTES_PATH        = "./data/notes"
-STORAGE_BUCKET    = "course-pdfs"
-
-# Supabase client for Storage — used to upload PDFs at ingest time and
-# download them at query time for page image rendering.
-# Uses the service role key so it can read/write without RLS restrictions.
-_supabase: Client = create_client(
-    os.getenv("SUPABASE_URL", ""),
-    os.getenv("SUPABASE_SERVICE_KEY", "")
-)
 
 ############# Page image storage ####################
 #
@@ -326,7 +317,7 @@ def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_fi
     # upsert=True means re-uploading the same file is safe (no error, just overwrites).
     try:
         with open(saved_pdf_path, "rb") as f:
-            result = _supabase.storage.from_(STORAGE_BUCKET).upload(
+            result = bucket().upload(
                 path=source_name,
                 file=f.read(),
                 file_options={"content-type": "application/pdf", "upsert": "true"}
