@@ -36,6 +36,7 @@ This experiment consists of a chatbot that enforces an absolute boundary on info
 - **Semantic chunking** — splits documents into overlapping chunks to preserve context across page boundaries
 - **Local embeddings** — `all-MiniLM-L6-v2` via HuggingFace, runs entirely on CPU with no API cost
 - **Supabase pgvector** — named collections per course, persisted in the cloud across sessions and deployments
+- **Hybrid search** — combines search by meaning with Postgres full-text search, so exact names such as a lemma's are found too
 - **Tool-based retrieval** — agent decides when to call the retrieval tool, avoiding retrieval on greetings and non-course questions
 - **Sliding window history** — caps context sent to the agent at the last 10 message pairs to prevent token limit degradation over long sessions
 - **Persistent conversation history** — per-course chat history saved to disk, survives browser close and app restart
@@ -73,7 +74,7 @@ User query
 LangChain create_agent + retrieve_context tool
 │
 ├── agent decides to call retrieve_context
-│   └── similarity search (k=6) → top chunks + metadata
+│   └── hybrid search: pgvector + full-text, merged by rank (k=6) → top chunks + metadata
 │
 └── Groq gpt-oss-120b (answer generation)
     │
@@ -299,15 +300,22 @@ python test_cli.py
 
 ### 5. Evaluation
 
-Measures retrieval recall by checking whether top retrieved chunks contain expected keywords for each test question:
+Checks whether search finds a page that answers each question, in a course that holds `Enumeration-1.pdf`:
 
 ```bash
-python eval.py
+python eval.py "course name"
 ```
+
+| Search | Right page in top 6, 25 held-back questions |
+|---|---|
+| Meaning only | 20 |
+| Keywords only | 19 |
+| Hybrid | **23** |
+
+Measured on 2026-12-24 with 309 passages from one PDF. Keyword search ran on Postgres, and exact cosine similarity stood in for pgvector. The questions were drafted by a model reading the notes, and 25 is a small sample, so treat this as encouraging rather than proven.
 
 ---
 
 ## Roadmap
 
-- Hybrid search (BM25 + dense retrieval with reciprocal rank fusion)
 - Cross-encoder reranking for improved answer quality

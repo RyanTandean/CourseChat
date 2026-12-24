@@ -398,7 +398,7 @@ def test_chat_sees_marks_on_the_pages_it_reads(client, ann, monkeypatch):
     text_, documents = search.func("sums")
     chat._agent.cache_clear()
     assert text_.count('confusing: "two sets" (comment: Why?)') == 1
-    assert len(documents) == 3
+    assert len(documents) == 2  # the repeated passage is sent once
 
 
 # ── Studying ────────────────────────────────────────────────────────────────

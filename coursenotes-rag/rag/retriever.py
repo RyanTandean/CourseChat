@@ -12,11 +12,17 @@ from langchain.agents import create_agent
 # creates a simple agent loop: model + optional tools + optional middleware
 
 from langchain.tools import tool
+from langchain_core.documents import Document
+from sqlalchemy.exc import SQLAlchemyError
 
 from dotenv import load_dotenv
+import logging
 import os
 from rag.config import EMBEDDING_MODEL_NAME, GROQ_MODEL_NAME
+from rag.study import store
 from rag.study.marks import describe
+
+log = logging.getLogger("search")
 
 
 
@@ -27,10 +33,37 @@ CONNECTION_STRING = os.getenv("SUPABASE_CONNECTION_STRING", "")
 embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
 # must match ingest.py — same model means same vector space
 
-def search(collection_name: str, query: str, count: int) -> list:
-    return PGVector(
-        connection=CONNECTION_STRING, embeddings=embeddings, collection_name=collection_name,
-    ).similarity_search(query, k=count)
+CANDIDATES = 20  # taken from each search before they are combined
+RANK_OFFSET = 60  # the usual value for reciprocal rank fusion
+
+
+def search(collection_name: str, query: str, count: int, db=None) -> list[Document]:
+    """Hybrid search: by meaning, and by exact words such as a lemma's name.
+
+    The two scores cannot be compared, so each passage is scored by its place in both lists.
+    """
+    db = db or PGVector(connection=CONNECTION_STRING, embeddings=embeddings, collection_name=collection_name)
+    by_meaning = db.similarity_search(query, k=CANDIDATES)
+    try:
+        by_words = [Document(page_content=r["document"], metadata=r["cmetadata"])
+                    for r in store.keyword_search(collection_name, query, CANDIDATES)]
+    except SQLAlchemyError:
+        log.exception("Keyword search failed, so only meaning was used")
+        by_words = []
+    return combine([by_meaning, by_words])[:count]
+
+
+def combine(results: list[list[Document]]) -> list[Document]:
+    """Merge ranked lists, best first, keeping one copy of each passage."""
+    documents, scores = {}, {}
+    for ranked in results:
+        keys = dict.fromkeys(
+            (d.metadata.get("source"), d.metadata.get("page"), d.page_content) for d in ranked
+        )
+        documents |= {(d.metadata.get("source"), d.metadata.get("page"), d.page_content): d for d in ranked}
+        for place, key in enumerate(keys, 1):
+            scores[key] = scores.get(key, 0) + 1 / (RANK_OFFSET + place)
+    return [documents[key] for key in sorted(scores, key=scores.get, reverse=True)]
 
 
 def build_chain(collection_name: str = "course_notes", course_name: str | None = None, marks=None):
@@ -49,7 +82,7 @@ def build_chain(collection_name: str = "course_notes", course_name: str | None =
     @tool(response_format="content_and_artifact")
     def retrieve_context(query: str):
         """Retrieve relevant course notes to help answer a question about course material."""
-        retrieved_docs = db.similarity_search(query, k=6)
+        retrieved_docs = search(collection_name, query, 6, db)
         serialized = "\n\n".join(
             f"Source: {doc.metadata.get('source', 'unknown')}, "
             f"Page: {doc.metadata.get('page', '?')}, "

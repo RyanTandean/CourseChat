@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from dotenv import load_dotenv
 from sqlalchemy import (
     DDL, JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, MetaData,
-    String, Table, Text, create_engine, delete, event, insert, inspect, select, update,
+    String, Table, Text, create_engine, delete, event, insert, inspect, select, text, update,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -169,6 +169,32 @@ def load_passages(course: str) -> list[dict]:
         {"source": source, "page": page, "text": text, "section": section}
         for (source, page, text), section in sorted(distinct.items())
     ]
+
+
+# A word found in few passages says more than one found in most of them, so each word a
+# passage shares with the query counts by how rare it is in the course.
+_KEYWORD_SEARCH = text("""
+WITH notes AS MATERIALIZED (
+    SELECT e.document, e.cmetadata, to_tsvector('english', e.document) AS words
+    FROM langchain_pg_embedding e JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+    WHERE c.name = :course
+), asked AS (
+    SELECT quote_literal(lexeme)::tsquery AS word FROM unnest(to_tsvector('english', :query))
+), weighed AS (
+    SELECT word, ln(1 + (SELECT count(*) FROM notes)::float / count(*)) AS weight
+    FROM asked JOIN notes ON words @@ word GROUP BY word
+)
+SELECT document, cmetadata FROM notes JOIN weighed ON words @@ word
+GROUP BY document, cmetadata::text, cmetadata
+ORDER BY sum(weight) DESC, length(document), document LIMIT :count
+""")
+
+
+def keyword_search(course: str, query: str, count: int) -> list[dict]:
+    """The passages that share the most telling words with the query. Needs Postgres."""
+    if engine().dialect.name != "postgresql" or not _has_notes():
+        return []
+    return _rows(_KEYWORD_SEARCH.bindparams(course=course, query=query, count=count))
 
 
 def delete_passages(course: str, source: str | None = None) -> None:
