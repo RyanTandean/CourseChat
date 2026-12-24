@@ -159,7 +159,8 @@ def list_courses() -> list[str]:
     try:
         conn = psycopg.connect(CONNECTION_STRING)
         cur = conn.cursor()
-        cur.execute("SELECT name FROM langchain_pg_collection")
+        # names starting "course:" belong to API accounts (api/db.py), not to this app
+        cur.execute("SELECT name FROM langchain_pg_collection WHERE name NOT LIKE 'course:%'")
         courses = [row[0] for row in cur.fetchall()]
         cur.close()
         conn.close()

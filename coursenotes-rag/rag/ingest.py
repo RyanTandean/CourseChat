@@ -256,7 +256,7 @@ def describe_page_images(page_text: str, fitz_page: fitz.Page, fitz_doc: fitz.Do
 
 # ── Main ingestion function ───────────────────────────────────────────────────
 
-def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_filename: str = None, use_vision: bool = True) -> tuple[object, bool, str | None]:
+def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_filename: str = None, use_vision: bool = True, store_pdf: bool = True) -> tuple[object, bool, str | None]:
     """Extract, enrich, chunk, embed and store a PDF in ChromaDB.
 
     Pipeline:
@@ -274,6 +274,7 @@ def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_fi
         original_filename: display name stored in metadata (shown in sources panel)
         use_vision:       if True, call the Groq vision model to describe embedded
                           images. Adds ~2s per image. Set False for non-math PDFs.
+        store_pdf:        if False, the caller has already stored the PDF itself.
 
     Returns:
         (db, was_skipped, saved_pdf_path):
@@ -306,25 +307,27 @@ def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_fi
     # Deployment note: on ephemeral filesystems (Render, Streamlit Cloud) this
     # file won't survive a restart. Production fix: upload to S3/GCS instead and
     # store the object key in ChromaDB metadata.
-    os.makedirs(PDF_STORAGE_PATH, exist_ok=True)
-    saved_pdf_path = os.path.join(PDF_STORAGE_PATH, source_name)
-    if not os.path.exists(saved_pdf_path):
-        import shutil
-        shutil.copy2(filepath, saved_pdf_path)
+    saved_pdf_path = None
+    if store_pdf:
+        os.makedirs(PDF_STORAGE_PATH, exist_ok=True)
+        saved_pdf_path = os.path.join(PDF_STORAGE_PATH, source_name)
+        if not os.path.exists(saved_pdf_path):
+            import shutil
+            shutil.copy2(filepath, saved_pdf_path)
 
-    # Upload to Supabase Storage so the PDF survives container restarts on
-    # Streamlit Cloud. The bucket path is just the filename — no subdirectories.
-    # upsert=True means re-uploading the same file is safe (no error, just overwrites).
-    try:
-        with open(saved_pdf_path, "rb") as f:
-            result = bucket().upload(
-                path=source_name,
-                file=f.read(),
-                file_options={"content-type": "application/pdf", "upsert": "true"}
-            )
-        print(f"[ingest] uploaded {source_name} to Supabase Storage: {result}")
-    except Exception as e:
-        print(f"[ingest] WARNING: could not upload {source_name} to Supabase Storage: {type(e).__name__}: {e}")
+        # Upload to Supabase Storage so the PDF survives container restarts on
+        # Streamlit Cloud. The bucket path is just the filename — no subdirectories.
+        # upsert=True means re-uploading the same file is safe (no error, just overwrites).
+        try:
+            with open(saved_pdf_path, "rb") as f:
+                result = bucket().upload(
+                    path=source_name,
+                    file=f.read(),
+                    file_options={"content-type": "application/pdf", "upsert": "true"}
+                )
+            print(f"[ingest] uploaded {source_name} to Supabase Storage: {result}")
+        except Exception as e:
+            print(f"[ingest] WARNING: could not upload {source_name} to Supabase Storage: {type(e).__name__}: {e}")
 
     # ── Deduplication check ──────────────────────────────────────────────────
     #

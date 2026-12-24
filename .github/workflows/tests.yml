@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: coursenotes-rag
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -14,11 +18,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the dev container's version, 3.14 is used locally
+        # 3.11 is the dev container's version, 3.14 is used locally and in Docker
         python-version: ["3.11", "3.14"]
-    defaults:
-      run:
-        working-directory: coursenotes-rag
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,3 +37,18 @@ jobs:
       # the CPU build of PyTorch avoids downloading several GB of GPU libraries
       - run: pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
       - run: pytest
+      - name: Database tests on Postgres
+        run: pytest tests/test_api.py tests/test_study.py
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres@localhost:5432/postgres
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t coursechat .
+      - name: Start the API and check that it answers
+        run: |
+          docker run -d --name api -p 8000:8000 coursechat
+          curl --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8000/health || { docker logs api; exit 1; }

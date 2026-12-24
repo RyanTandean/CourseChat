@@ -4,7 +4,8 @@ Uses SQLAlchemy so the same code runs on Supabase in the app and on SQLite in
 tests. Tables are created on first use. Times are stored as UTC without a
 timezone, because SQLite cannot store one.
 
-There are no accounts yet, so rows belong to a course, not to a user.
+Rows belong to a course key. In the Streamlit app that is the course's name. In the API
+it is a private key, and api/db.py records which account owns it.
 """
 import os
 from datetime import datetime, timezone
@@ -12,8 +13,9 @@ from datetime import datetime, timezone
 from dotenv import load_dotenv
 from sqlalchemy import (
     DDL, JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, MetaData,
-    String, Table, Text, create_engine, delete, event, insert, select, update,
+    String, Table, Text, create_engine, delete, event, insert, inspect, select, update,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 from rag.study import schedule
 
@@ -71,11 +73,15 @@ attempts = Table(
 
 # Supabase exposes public tables through its web API. With row-level security on and
 # no policies, that API returns nothing, while this app's own connection still works.
-for _table in metadata.sorted_tables:
+def protect(table: Table) -> None:
     event.listen(
-        _table, "after_create",
-        DDL(f"ALTER TABLE {_table.name} ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"),
+        table, "after_create",
+        DDL(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"),
     )
+
+
+for _table in metadata.sorted_tables:
+    protect(_table)
 
 # LangChain's own tables, declared here only so they can be read
 _langchain = MetaData()
@@ -86,7 +92,7 @@ _collections = Table(
 _embeddings = Table(
     "langchain_pg_embedding", _langchain,
     Column("id", String, primary_key=True), Column("collection_id", String),
-    Column("document", Text), Column("cmetadata", JSON),
+    Column("document", Text), Column("cmetadata", JSON().with_variant(JSONB, "postgresql")),
 )
 
 _engine = None
@@ -115,10 +121,17 @@ def _rows(statement) -> list[dict]:
         return [dict(row) for row in conn.execute(statement).mappings()]
 
 
+def _has_notes() -> bool:
+    """LangChain creates its tables on the first upload, so they may not exist yet."""
+    return inspect(engine()).has_table(_embeddings.name)
+
+
 # ── Notes ────────────────────────────────────────────────────────────────────
 
 def load_passages(course: str) -> list[dict]:
     """Every distinct stored passage in a course, in page order."""
+    if not _has_notes():
+        return []
     rows = _rows(
         select(_embeddings.c.document, _embeddings.c.cmetadata)
         .join(_collections, _embeddings.c.collection_id == _collections.c.uuid)
@@ -134,6 +147,20 @@ def load_passages(course: str) -> list[dict]:
         {"source": source, "page": page, "text": text, "section": section}
         for (source, page, text), section in sorted(distinct.items())
     ]
+
+
+def delete_passages(course: str, source: str | None = None) -> None:
+    """Delete a course's stored passages, or only those from one file."""
+    if not _has_notes():
+        return
+    collection = select(_collections.c.uuid).where(_collections.c.name == course)
+    wanted = [_embeddings.c.collection_id.in_(collection)]
+    if source is not None:
+        wanted.append(_embeddings.c.cmetadata["source"].as_string() == source)
+    with engine().begin() as conn:
+        conn.execute(delete(_embeddings).where(*wanted))
+        if source is None:
+            conn.execute(delete(_collections).where(_collections.c.name == course))
 
 
 # ── Courses and sections ─────────────────────────────────────────────────────
@@ -154,6 +181,11 @@ def list_sections(course: str) -> list[dict]:
         select(sections).where(sections.c.course == course)
         .order_by(sections.c.source, sections.c.start_page, sections.c.id)
     )
+
+
+def get_section(course: str, section_id: int) -> dict | None:
+    """None if the section belongs to a different course."""
+    return next((s for s in list_sections(course) if s["id"] == section_id), None)
 
 
 def add_sections(course: str, new: list[dict]) -> None:
@@ -194,6 +226,11 @@ def list_questions(course: str) -> list[dict]:
         .where(sections.c.course == course, questions.c.removed.is_(False))
         .order_by(questions.c.id)
     )
+
+
+def get_question(course: str, question_id: int) -> dict | None:
+    """None if the question was removed or belongs to a different course."""
+    return next((q for q in list_questions(course) if q["id"] == question_id), None)
 
 
 def remove_question(question_id: int) -> None:

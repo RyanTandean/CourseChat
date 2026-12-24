@@ -1,0 +1,21 @@
+# API and worker. Accounts, files and the database are in Supabase, set in .env.
+services:
+  api:
+    build: .
+    env_file: .env
+    environment: &environment
+      TZ: ${TZ:-America/Toronto} # decides when "today" starts
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["models:/cache"]
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: python -m api.worker
+    env_file: .env
+    environment: *environment
+    volumes: ["models:/cache"]
+    restart: unless-stopped
+
+volumes:
+  models: # the embedding model, so it is downloaded once

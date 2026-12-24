@@ -88,6 +88,13 @@ Streamlit chat UI + collapsible source panel (renders PDF page inline)
 ```
 coursenotes-rag/
 ├── app.py                  # Streamlit entrypoint, UI, session state
+├── api/                    # HTTP API with accounts
+│   ├── main.py             # Routes
+│   ├── auth.py             # Checks Supabase sign-in tokens
+│   ├── db.py               # Accounts' courses, files, jobs, chat and usage
+│   ├── worker.py           # Reads PDFs and builds quizzes in the background
+│   ├── chat.py             # Answers from one course's notes
+│   └── settings.py         # Limits
 ├── rag/
 │   ├── ingest.py           # PDF loading, vision enrichment, chunking, pgvector upsert
 │   ├── retriever.py        # Agent setup, retrieve_context tool, build_chain()
@@ -139,6 +146,34 @@ coursenotes-rag/
 - **Grading:** multiple choice is graded by code and short answers by the model. "I disagree" overrules a grade, and "Bad question" removes a question.
 
 The error rate of the generated questions has not been measured yet. Tables named `study_*` are created in your database on first use. There are no accounts, so use this for yourself only. `DEMO_MODE=true` hides it.
+
+---
+
+## API
+
+An HTTP API with accounts, for the React interface to come. The Streamlit app doesn't use it, and neither shows the other's courses.
+
+- **Accounts:** Supabase Auth signs users in, and the API checks each token. The project must use signing keys (ES256 or RS256), not the legacy shared secret.
+- **Separation:** every course has an owner, and someone else's course is a 404. `tests/test_api.py` tries every route as another user.
+- **Slow tasks:** uploads and quizzes return a job to poll, and a separate worker runs them.
+- **Limits:** upload size, pages, courses and daily use per user, set in `api/settings.py`.
+- **Your data:** `GET /me/export` returns it and `DELETE /me` removes it, including PDFs and the sign-in.
+
+Tables named `api_*` are created on first use. There are no migrations yet, so a later change to a table needs a manual update.
+
+```bash
+docker compose up --build
+```
+
+Or, without Docker, run each of these in its own terminal:
+
+```bash
+pip install -r requirements-api.txt
+uvicorn api.main:app
+python -m api.worker
+```
+
+Then open http://localhost:8000/docs for the list of routes.
 
 ---
 
@@ -202,6 +237,8 @@ The tests use fakes, so they need no accounts or API keys:
 pip install -r requirements-dev.txt
 pytest
 ```
+
+The database tests use SQLite. To run them on Postgres, set `TEST_DATABASE_URL` to an empty local database, which they will wipe.
 
 GitHub Actions runs them on every push and pull request.
 

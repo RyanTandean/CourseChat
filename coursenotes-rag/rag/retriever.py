@@ -26,7 +26,8 @@ CONNECTION_STRING = os.getenv("SUPABASE_CONNECTION_STRING", "")
 embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
 # must match ingest.py — same model means same vector space
 
-def build_chain(collection_name: str = "course_notes"):
+def build_chain(collection_name: str = "course_notes", course_name: str | None = None):
+    course_name = course_name or collection_name  # the name the model sees
     db = PGVector(
         connection=CONNECTION_STRING,
         embeddings=embeddings,
@@ -61,8 +62,8 @@ def build_chain(collection_name: str = "course_notes"):
     # proper LaTeX that our normalise_latex() function in app.py then converts to
     # Streamlit's $...$ / $$...$$ format before rendering with KaTeX.
     prompt = (
-        f"You are a helpful study assistant for {collection_name}. "
-        f"You have access to a tool that retrieves relevant {collection_name} course notes. "
+        f"You are a helpful study assistant for {course_name}. "
+        f"You have access to a tool that retrieves relevant {course_name} course notes. "
         "Always use the retrieve_context tool before answering any technical, conceptual, "
         "or course-related question, even if you think you already know the answer. "
         "Answer directly and concisely — do not mention the retrieval process or reference "

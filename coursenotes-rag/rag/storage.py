@@ -10,9 +10,12 @@ STORAGE_BUCKET = "course-pdfs"
 
 
 @lru_cache(maxsize=1)
-def bucket():
+def client():
     from supabase import create_client
 
     # the service role key bypasses row-level security, so never send it to a browser
-    client = create_client(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_KEY", ""))
-    return client.storage.from_(STORAGE_BUCKET)
+    return create_client(os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_SERVICE_KEY", ""))
+
+
+def bucket():
+    return client().storage.from_(STORAGE_BUCKET)

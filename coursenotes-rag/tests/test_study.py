@@ -1,13 +1,13 @@
-"""The study loop, run against a real SQLite database with a scripted model."""
+"""The study loop, run against a real database with a scripted model."""
 import json
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import create_engine, insert
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import insert
 
+from database import fresh_engine
 from rag.study import grading, llm, progress, quiz, schedule, store
 from rag.study.sections import build_sections, missing_sections, section_passages
 from rag.study.views import sections_up_to, table_changes
@@ -23,9 +23,7 @@ TODAY = progress.local_day(NOW)
 
 @pytest.fixture
 def db(monkeypatch):
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    store.metadata.create_all(engine)
-    store._langchain.create_all(engine)
+    engine = fresh_engine()
     monkeypatch.setattr(store, "_engine", engine)
     with engine.begin() as conn:
         conn.execute(insert(store._collections), [{"uuid": "a", "name": "MATH239"}, {"uuid": "b", "name": "STAT230"}])

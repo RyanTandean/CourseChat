@@ -1,0 +1,9 @@
+-r requirements.txt
+
+# API and worker
+fastapi==0.141.1
+starlette==1.2.0
+uvicorn==0.48.0
+python-multipart==0.0.29
+PyJWT[crypto]==2.13.0
+cryptography==51.0.1

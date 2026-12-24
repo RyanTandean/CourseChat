@@ -8,6 +8,7 @@ import os
 # rag.retriever and rag.ingest are imported where they are used. They load PyTorch and
 # the embedding model, which left the page blank for many seconds before anything showed.
 from rag.history import load_history, save_history, clear_history, list_courses, list_files, delete_file
+from rag.sources import collect_sources
 from rag.storage import bucket
 from rag.study import store as study_store, views as study_views
 import tempfile
@@ -556,23 +557,7 @@ else:
 
                 sources = []
                 if final_state:
-                    # retriever.py returns the matching Documents as each tool message's
-                    # artifact. The agent may search more than once, so read all of them,
-                    # and list each page only once.
-                    seen = set()
-                    for msg in final_state["messages"]:
-                        if msg.type != "tool" or not getattr(msg, "artifact", None):
-                            continue
-                        for doc in msg.artifact:
-                            key = (doc.metadata.get("source"), doc.metadata.get("page"))
-                            if key not in seen:
-                                seen.add(key)
-                                sources.append({
-                                    "source": doc.metadata.get("source", "unknown"),
-                                    "page": doc.metadata.get("page", "?"),
-                                    "section": doc.metadata.get("section", ""),
-                                    "excerpt": doc.page_content[:300].strip()
-                                })
+                    sources = collect_sources(final_state["messages"])
 
             # Append history — only for a real answer. Saving a failed turn would send
             # an empty assistant message back to the model on every later question.

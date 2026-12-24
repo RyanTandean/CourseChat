@@ -1,0 +1,7 @@
+# only what the Dockerfile copies, so secrets and local data can never be included
+*
+!requirements.txt
+!requirements-api.txt
+!rag/**
+!api/**
+**/__pycache__
