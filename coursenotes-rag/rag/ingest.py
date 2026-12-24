@@ -49,6 +49,7 @@ import re
 import base64
 import time
 from supabase import create_client, Client
+from rag.history import is_file_indexed
 
 load_dotenv()
 # authenticates with HuggingFace Hub to get higher rate limits when downloading the embedding model.
@@ -336,36 +337,31 @@ def ingest_pdf(filepath: str, collection_name: str = "course_notes", original_fi
 
     # ── Deduplication check ──────────────────────────────────────────────────
     #
-    # ChromaDB has no built-in deduplication — calling from_documents() twice
+    # PGVector has no built-in deduplication — calling from_documents() twice
     # on the same file silently doubles every chunk in the collection. This causes:
     #   - duplicate source entries in the UI sources panel
     #   - retrieval returning the same chunk twice, wasting the k=6 budget
     #   - inflated similarity scores since duplicates vote for each other
     #
-    # Fix: before ingesting, load the existing collection and query for any chunk
-    # whose metadata 'source' field matches this filename. If any exist, this file
-    # has already been indexed — skip it and return the existing collection instead.
+    # Fix: before ingesting, query for any chunk in this course whose metadata
+    # 'source' field matches this filename. If any exist, this file has already
+    # been indexed — skip it and return the existing collection instead.
+    # If the check itself fails, the error stops the upload rather than risking
+    # duplicates. To re-ingest a file, delete it from the course first.
     #
     # Why metadata filter instead of hashing the file content?
     # A content hash would be more robust (catches renamed duplicates) but requires
     # storing the hash at ingest time and querying by it. The source filename is
     # already stored in metadata and is sufficient for the common case: a user
     # accidentally clicking "Upload & Index" twice on the same file.
-    try:
+    if is_file_indexed(collection_name, source_name):
+        print(f"Skipping {source_name} — already indexed in '{collection_name}'")
         existing_db = PGVector(
             connection=CONNECTION_STRING,
             embeddings=embeddings,
             collection_name=collection_name
         )
-        existing = existing_db.get(where={"source": source_name}, limit=1)
-        if existing["ids"]:
-            print(f"Skipping {source_name} — already indexed in '{collection_name}'")
-            return existing_db, True, saved_pdf_path  # True = was skipped (already existed)
-    except Exception:
-        # collection doesn't exist yet (first ingest for this course) — that's fine,
-        # from_documents() below will create it. Any other error falls through
-        # to a fresh ingest rather than silently failing.
-        pass
+        return existing_db, True, saved_pdf_path  # True = was skipped (already existed)
 
     # ── Vision enrichment ────────────────────────────────────────────────────
     #

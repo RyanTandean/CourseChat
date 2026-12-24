@@ -87,6 +87,31 @@ def list_files(course_name: str) -> list[str]:
         return []
 
 
+def is_file_indexed(course_name: str, filename: str) -> bool:
+    """Return True if the course already holds passages from this file.
+
+    Unlike list_files(), database errors are raised. Treating a failed check as
+    "not indexed" would store every passage a second time.
+    """
+    try:
+        with psycopg.connect(CONNECTION_STRING) as conn:
+            row = conn.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM langchain_pg_embedding e
+                    JOIN langchain_pg_collection c ON e.collection_id = c.uuid
+                    WHERE c.name = %s AND e.cmetadata->>'source' = %s
+                )
+                """,
+                (course_name, filename)
+            ).fetchone()
+            return row[0]
+    except psycopg.errors.UndefinedTable:
+        # LangChain creates its tables on the first ingest, so nothing is indexed yet
+        return False
+
+
 def delete_file(course_name: str, filename: str) -> None:
     """Delete all chunks belonging to a single PDF from a course's collection.
 
