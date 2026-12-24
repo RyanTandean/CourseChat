@@ -19,6 +19,7 @@ from rag.study.store import metadata, utcnow
 KEY_PREFIX = "course:"  # rag.history.list_courses hides these from the Streamlit app
 MAX_ATTEMPTS = 3
 STALE_AFTER = timedelta(minutes=30)
+COACH_STALE_AFTER = timedelta(minutes=5)
 
 courses = Table(
     "api_courses", metadata,
@@ -73,7 +74,16 @@ usage = Table(
     Column("kind", String, primary_key=True),
     Column("count", Integer, nullable=False),
 )
-for _table in (courses, documents, jobs, messages, usage):
+coach = Table(
+    "api_coach", metadata,
+    Column("course_id", ForeignKey("api_courses.id"), primary_key=True),
+    Column("user_id", String, nullable=False, index=True),
+    Column("thread_id", String, nullable=False),   # where LangGraph keeps the run's state
+    Column("status", String, nullable=False),      # working, waiting or failed
+    Column("error", Text),
+    Column("updated_at", DateTime, nullable=False),
+)
+for _table in (courses, documents, jobs, messages, usage, coach):
     store.protect(_table)
 
 
@@ -152,7 +162,7 @@ def delete_course(user_id: str, course_id: str) -> None:
     store.delete_passages(course_key(course_id))
     store.delete_study_data(course_key(course_id))
     _run(
-        *(delete(t).where(t.c.course_id == course_id) for t in (messages, jobs, documents)),
+        *(delete(t).where(t.c.course_id == course_id) for t in (messages, jobs, documents, coach)),
         delete(courses).where(courses.c.id == course_id, courses.c.user_id == user_id),
     )
 
@@ -274,6 +284,49 @@ def add_messages(user_id: str, course_id: str, question: str, answer: str, sourc
 
 def clear_messages(user_id: str, course_id: str) -> None:
     _run(delete(messages).where(messages.c.user_id == user_id, messages.c.course_id == course_id))
+
+
+# ── Coach ────────────────────────────────────────────────────────────────────
+
+def get_coach(user_id: str, course_id: str) -> dict | None:
+    rows = _rows(select(coach).where(coach.c.course_id == course_id, coach.c.user_id == user_id))
+    return rows[0] if rows else None
+
+
+def coach_is_stale(run: dict) -> bool:
+    return run["updated_at"] < utcnow() - COACH_STALE_AFTER
+
+
+def claim_coach(user_id: str, course_id: str, old: dict | None, thread_id: str) -> dict | None:
+    """Mark the coach as working. Returns None if it already is, or if another request won."""
+    row = {"course_id": course_id, "user_id": user_id, "thread_id": thread_id,
+           "status": "working", "error": None, "updated_at": utcnow()}
+    if old is None:
+        try:
+            _run(insert(coach).values(**row))
+        except IntegrityError:
+            return None
+        return row
+    if old["status"] == "working" and not coach_is_stale(old):
+        return None
+    with store.engine().begin() as conn:
+        taken = conn.execute(update(coach).where(
+            coach.c.course_id == course_id, coach.c.user_id == user_id,
+            coach.c.status == old["status"], coach.c.updated_at == old["updated_at"],
+        ).values(**row)).rowcount
+    return row if taken else None
+
+
+def finish_coach(run: dict, status: str, error: str | None) -> bool:
+    """Returns False if the run was deleted or replaced in the meantime."""
+    with store.engine().begin() as conn:
+        return conn.execute(update(coach).where(
+            coach.c.course_id == run["course_id"], coach.c.thread_id == run["thread_id"],
+        ).values(status=status, error=error, updated_at=utcnow())).rowcount == 1
+
+
+def delete_coach(user_id: str, course_id: str) -> None:
+    _run(delete(coach).where(coach.c.course_id == course_id, coach.c.user_id == user_id))
 
 
 # ── Daily limits ─────────────────────────────────────────────────────────────

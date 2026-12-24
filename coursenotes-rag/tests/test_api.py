@@ -129,6 +129,8 @@ BODIES = {
     "/courses/{course_id}/questions/{question_id}/attempts": {"json": {"response": "equal"}},
     "/courses/{course_id}/documents/{document_id}/marks": {"json": {"page": 1, "kind": "important"}},
     "/courses/{course_id}/marks/{mark_id}": {"json": {"kind": "important", "comment": "stolen"}},
+    "/courses/{course_id}/coach": {"json": {"message": "hi"}},
+    "/courses/{course_id}/coach/decision": {"json": {"accepted": ["days"]}},
     "/courses/{course_id}/chat": {"json": {"message": "hi"}},
     "/courses/{course_id}/documents": {"files": {"file": ("x.pdf", pdf("other"), "application/pdf")}},
 }

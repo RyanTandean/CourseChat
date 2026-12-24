@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from api import chat, db, settings
+from api import chat, coach, db, settings
 from api.auth import current_user
 from rag.storage import bucket, client
 from rag.study import progress, store
@@ -101,6 +101,7 @@ def export(user: User):
         result.append({
             **public(course, *COURSE),
             "exam_date": store.get_exam_date(key),
+            "study_plan": study_plan(key),
             "documents": [public(d, *DOCUMENT) for d in db.list_documents(user, course["id"])],
             "sections": [public(s, *SECTION) for s in store.list_sections(key)],
             "marks": [public(m, *MARK) for m in store.list_annotations(key)],
@@ -174,6 +175,7 @@ def delete_course(course: Course, user: User):
 
 def _delete_course(user: str, course_id: str) -> None:
     _delete_pdfs([db.storage_path(user, d["id"]) for d in db.list_documents(user, course_id)])
+    coach.forget(user, course_id)
     db.delete_course(user, course_id)
 
 
@@ -409,12 +411,23 @@ def plan(course: Course):
     return {
         "exam_date": exam_date, "total": result.total, "covered": result.covered,
         "solid": result.solid, "status": result.status, "pace": result.pace,
+        "study_plan": study_plan(key),
         "sections": [
             {**public(s, *SECTION),
              "level": progress.mastery([a for a in attempts if a["section_id"] == s["id"]])}
             for s in sections
         ],
     }
+
+
+def study_plan(key: str) -> dict | None:
+    saved = store.get_study_plan(key)
+    return public(saved, "request", "summary", "days", "created_at") if saved else None
+
+
+@app.delete("/courses/{course_id}/study-plan", status_code=204)
+def remove_study_plan(course: Course):
+    store.delete_study_plan(course["key"])
 
 
 @app.patch("/courses/{course_id}/sections/{section_id}", status_code=204)
@@ -479,6 +492,53 @@ def overrule(attempt_id: int, course: Course):
     if latest["id"] != attempt_id:
         raise HTTPException(409, "You have answered this question again since.")
     store.overrule(attempt_id, store.get_exam_date(course["key"]))
+
+
+# ── Coach ────────────────────────────────────────────────────────────────────
+
+class CoachRequest(BaseModel):
+    message: Answer
+
+
+class Decision(BaseModel):
+    """Accept some of the proposed changes, or ask for a different proposal."""
+    accepted: Annotated[list[Annotated[str, StringConstraints(max_length=40)]], Field(max_length=500)] = []
+    change: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+
+
+BUSY = "The coach is already working on this, or has nothing waiting. Reload to see where it is."
+
+
+@app.get("/courses/{course_id}/coach")
+def get_coach(course: Course, user: User):
+    return coach.view(user, course["id"])
+
+
+@app.post("/courses/{course_id}/coach")
+def ask_coach(body: CoachRequest, course: Course, user: User):
+    """Replaces any proposal that is waiting. Nothing changes until one is accepted."""
+    allow(user, "coach")
+    try:
+        return coach.start(user, course["id"], body.message)
+    except coach.Busy as e:
+        raise HTTPException(409, BUSY) from e
+
+
+@app.post("/courses/{course_id}/coach/decision")
+def answer_coach(body: Decision, course: Course, user: User):
+    if not body.change and not body.accepted:
+        raise HTTPException(422, "Choose at least one change to accept.")
+    if body.change:
+        allow(user, "coach")
+    try:
+        return coach.decide(user, course["id"], body.model_dump())
+    except coach.Busy as e:
+        raise HTTPException(409, BUSY) from e
+
+
+@app.delete("/courses/{course_id}/coach", status_code=204)
+def discard_proposal(course: Course, user: User):
+    coach.forget(user, course["id"])
 
 
 # ── Chat ─────────────────────────────────────────────────────────────────────

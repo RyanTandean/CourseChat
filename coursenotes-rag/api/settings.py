@@ -20,5 +20,6 @@ DAILY_LIMITS = {
     "upload": int(os.getenv("DAILY_UPLOADS") or 20),
     "quiz": int(os.getenv("DAILY_QUIZZES") or 10),
     "chat": int(os.getenv("DAILY_CHATS") or 30),
+    "coach": int(os.getenv("DAILY_COACH") or 10),
     "grade": int(os.getenv("DAILY_GRADES") or 60),
 }

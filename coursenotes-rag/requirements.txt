@@ -10,6 +10,8 @@ langchain-huggingface==1.2.2
 langchain-postgres==0.0.17
 langgraph==1.2.2
 langgraph-prebuilt==1.1.0
+langgraph-checkpoint==4.1.1
+langgraph-checkpoint-postgres==3.1.2
 
 # Vector store + database
 psycopg==3.3.4

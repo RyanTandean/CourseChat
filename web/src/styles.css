@@ -171,6 +171,17 @@ blockquote { padding-left: 0.9rem; border-left: 3px solid var(--green); }
 .page-view .loading, .page-view .notice { margin: 1rem; }
 
 /* Plan */
+.coach { padding: 1.25rem; background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; }
+.coach > * + *, .proposal > * + * { margin-top: 1rem; }
+.coach form { max-width: none; }
+.coach h2 { margin-top: 0; }
+.coach legend { font-weight: 600; margin-bottom: 0.4rem; }
+.coach .choice { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.35rem 0; font-weight: 400; }
+.coach .choice .hint { display: block; }
+.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 1rem 1.5rem; }
+.days > li { padding-top: 0.6rem; border-top: 1px solid var(--line); }
+.days > li[aria-current] { border-top: 3px solid var(--green); }
+.saved-plan > * + * { margin-top: 0.75rem; }
 .exam { display: block; max-width: 14rem; }
 .meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem 2rem; }
 .meter { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem; }

@@ -4,6 +4,7 @@ import { api, type Course, type Coverage, type Flag, type Plan as PlanData } fro
 import { link } from '../router'
 import { Text } from '../Text'
 import { Heading, Loading, Meter, Problem } from '../ui'
+import { Coach, SavedPlan } from './Coach'
 import { pages } from './Today'
 
 type Item = PlanData['sections'][number]
@@ -46,6 +47,8 @@ export function Plan({ course }: { course: Course }) {
             <Meter label="Covered" value={plan.covered} total={plan.total} />
             <Meter label="Solid" value={plan.solid} total={plan.total} />
           </div>
+          <Coach course={course} plan={plan} />
+          <SavedPlan course={course} plan={plan} />
           <h2>Sections</h2>
           <p className="hint">You set what’s covered. The level comes only from your answers.</p>
           <ol className="sections" aria-busy={change.isPending}>

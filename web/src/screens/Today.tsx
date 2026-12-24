@@ -4,6 +4,7 @@ import { api, type Course, type Row } from '../api'
 import { link } from '../router'
 import { Text } from '../Text'
 import { Heading, Loading, Problem } from '../ui'
+import { Steps, titlesOf, today as localToday } from './Coach'
 import { Practice } from './Practice'
 
 type Making = Record<number, { busy: boolean; message: string; dropped?: string[] }>
@@ -64,6 +65,7 @@ export function Today({ course, active }: { course: Course; active: boolean }) {
       </div>
     )
   }
+  const planned = plan.data.study_plan?.days.find((d) => d.day === localToday())
   const row = (r: Row) => (
     <SectionRow key={r.section.id} row={r} making={making[r.section.id]} practise={setSession} make={make} />
   )
@@ -78,6 +80,12 @@ export function Today({ course, active }: { course: Course; active: boolean }) {
       ) : study_now.length === 0 && (
         plan.data.covered ? <p className="notice good">You’re done for today.</p>
           : <p className="notice">Mark the sections you’ve covered in <a href={link(course.id, 'plan')}>Plan</a>, and they’ll show up here.</p>
+      )}
+      {planned && (
+        <section className="planned" aria-label="Planned for today">
+          <h2>Planned for today</h2>
+          <Steps day={planned} titles={titlesOf(plan.data)} />
+        </section>
       )}
       {study_now.length > 0 && <><h2>Study next</h2><ul className="rows">{study_now.map(row)}</ul></>}
       {not_now.length > 0 && (

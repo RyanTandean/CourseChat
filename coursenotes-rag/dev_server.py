@@ -34,7 +34,7 @@ from jwt.algorithms import ECAlgorithm
 from sqlalchemy import create_engine, insert, select
 
 from api import chat, db, main, worker
-from rag.study import grading, quiz, store
+from rag.study import coach, grading, quiz, store
 from rag.study.marks import is_excluded
 from rag.study.sections import build_sections
 
@@ -209,6 +209,31 @@ def sample_answer(key, name, history, question):
     return text, [{**{k: best[k] for k in ("source", "page", "section")}, "excerpt": best["text"][:300]}]
 
 
+def sample_propose(key, facts, requests, previous, problems):
+    """A simple plan made by code. The rest of the coach is real."""
+    time.sleep(2)
+    asked, today = " ".join(requests).lower(), date.today()
+    names = [f"{today + timedelta(days=i):%A}".lower() for i in range(1, 8)]
+    exam = next((today + timedelta(days=i) for i, name in enumerate(names, 1) if name in asked), None)
+    last = exam or store.get_exam_date(key) or today + timedelta(days=7)
+    wanted = [s for s in store.list_sections(key) if s["coverage"] != "excluded"]
+    minutes = 15 if "short" in asked or "less" in asked else 25
+    days = [{"day": str(today + timedelta(days=i)), "steps": [
+        {"section_id": s["id"], "task": "read" if s["coverage"] == "not_yet" else "practise", "minutes": minutes}
+        for s in (wanted[2 * i % len(wanted)], wanted[(2 * i + 1) % len(wanted)])
+    ]} for i in range(min((last - today).days, 5))]
+    counts = [q["section_id"] for q in store.list_questions(key)]
+    bare = [s for s in wanted if s["coverage"] == "covered" and s["id"] not in counts][:2]
+    return {
+        "summary": "Sample mode, no model is connected. This plan goes through your sections in order, "
+                   "and writes questions for those you covered but have none for.",
+        "exam_date": str(exam) if exam else None, "days": days,
+        "coverage": [{"section_id": s["id"], "coverage": "covered", "reason": "You said you finished this."}
+                     for s in wanted if s["coverage"] == "not_yet" and "finished " + s["title"].lower() in asked],
+        "questions": [{"section_id": s["id"], "reason": "You covered this but have no questions on it."} for s in bare],
+    }
+
+
 # ── Sample data ──────────────────────────────────────────────────────────────
 
 def sample_pdf() -> bytes:
@@ -267,6 +292,7 @@ def run() -> None:
     main.bucket = worker.bucket = lambda: bucket
     main.client = lambda: type("Client", (), {"auth": type("A", (), {"admin": type("B", (), {"delete_user": staticmethod(lambda user: None)})})})
     quiz.build_quiz, grading.grade_short, chat.answer = sample_quiz, sample_grade, sample_answer
+    coach.propose = sample_propose
     # rag.ingest loads PyTorch, so stand in for the whole module
     import sys
     from types import ModuleType

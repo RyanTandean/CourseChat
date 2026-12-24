@@ -21,6 +21,18 @@ export interface Today { session: number[]; minutes: number; study_now: Row[]; n
 export interface Plan {
   exam_date: string | null; total: number; covered: number; solid: number; status: string; pace: string
   sections: (Section & { level: string })[]
+  study_plan: { request: string; summary: string; days: PlanDay[] } | null
+}
+/** `day` is YYYY-MM-DD. */
+export interface PlanDay { day: string; steps: { section_id: number; task: 'read' | 'practise' | 'review'; minutes: number }[] }
+export interface Proposal {
+  summary: string; exam_date: string | null; days: PlanDay[]
+  coverage: { section_id: number; coverage: Coverage; reason: string }[]
+  questions: { section_id: number; reason: string }[]
+}
+export interface Coach {
+  status: 'idle' | 'working' | 'waiting' | 'failed'; error: string | null; request: string | null
+  proposal: Proposal | null; outcome?: string[]
 }
 export interface Question {
   id: number; section_id: number; kind: 'multiple_choice' | 'short_answer'; question: string; options: string[]
@@ -118,6 +130,13 @@ export const api = {
   answer: (id: string, question: number, response: string) =>
     json<Result>('POST', `/courses/${id}/questions/${question}/attempts`, { response }),
   overrule: (id: string, attempt: number) => done('POST', `/courses/${id}/attempts/${attempt}/overrule`),
+
+  coach: (id: string) => json<Coach>('GET', `/courses/${id}/coach`),
+  askCoach: (id: string, message: string) => json<Coach>('POST', `/courses/${id}/coach`, { message }),
+  decide: (id: string, decision: { accepted: string[] } | { change: string }) =>
+    json<Coach>('POST', `/courses/${id}/coach/decision`, decision),
+  discardProposal: (id: string) => done('DELETE', `/courses/${id}/coach`),
+  deleteStudyPlan: (id: string) => done('DELETE', `/courses/${id}/study-plan`),
 
   chat: (id: string) => json<Message[]>('GET', `/courses/${id}/chat`),
   ask: (id: string, message: string) => json<Message>('POST', `/courses/${id}/chat`, { message }),

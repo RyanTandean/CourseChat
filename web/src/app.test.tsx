@@ -3,10 +3,11 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, supabase, type Word } from './api'
+import { api, supabase, type Plan as PlanData, type Word } from './api'
 import { boxes, locate, selectedWords } from './marks'
 import { parse } from './router'
 import { Chat } from './screens/Chat'
+import { Coach } from './screens/Coach'
 import { upTo } from './screens/Plan'
 import { Practice } from './screens/Practice'
 import { Text, toMath } from './Text'
@@ -129,6 +130,41 @@ describe('practice', () => {
     await user.click(screen.getByRole('button', { name: 'Check answer' }))
     expect((await screen.findByRole('alert')).textContent).toContain('not saved')
     expect((screen.getByRole('radio', { name: /one/ }) as HTMLInputElement).checked).toBe(true)
+  })
+})
+
+describe('coach', () => {
+  const plan = { sections: [{ id: 7, title: 'Sums' }, { id: 8, title: 'Bijections' }] } as PlanData
+  const proposal = {
+    summary: 'Start with sums.', exam_date: '2027-01-08', questions: [],
+    coverage: [{ section_id: 8, coverage: 'excluded', reason: 'You said it is not tested.' }],
+    days: [{ day: '2027-01-04', steps: [{ section_id: 7, task: 'read', minutes: 30 }] }],
+  }
+
+  it('accepts only what is left ticked', async () => {
+    const user = userEvent.setup()
+    replies['GET /courses/c1/coach'] = { body: { status: 'waiting', error: null, request: 'x', proposal } }
+    replies['POST /courses/c1/coach/decision'] = { body: { status: 'idle', error: null, request: null, proposal: null, outcome: ['Study plan saved.'] } }
+    const decide = vi.spyOn(api, 'decide')
+    show(<Coach course={course} plan={plan} />)
+    expect(await screen.findByText(/January 4/)).toBeTruthy()
+    await user.click(screen.getByRole('checkbox', { name: /Bijections as not on the exam/ }))
+    await user.click(screen.getByRole('button', { name: 'Accept selected' }))
+    expect(await screen.findByText('Study plan saved.')).toBeTruthy()
+    expect(decide).toHaveBeenCalledWith('c1', { accepted: ['exam_date', 'days'] })
+    expect(screen.queryByText('Suggested plan')).toBeNull()
+  })
+
+  it('keeps the request when it fails', async () => {
+    const user = userEvent.setup()
+    replies['GET /courses/c1/coach'] = { body: { status: 'idle', error: null, request: null, proposal: null } }
+    replies['POST /courses/c1/coach'] = { body: { status: 'failed', error: 'The coach could not reach the model.', request: null, proposal: null } }
+    show(<Coach course={course} plan={plan} />)
+    const box = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /preparing for/ })
+    await user.type(box, 'Midterm Friday')
+    await user.click(screen.getByRole('button', { name: 'Suggest a plan' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('could not reach')
+    expect(box.value).toBe('Midterm Friday')
   })
 })
 

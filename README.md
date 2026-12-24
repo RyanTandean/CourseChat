@@ -94,6 +94,7 @@ coursenotes-rag/
 │   ├── db.py               # Accounts' courses, files, jobs, chat and usage
 │   ├── worker.py           # Reads PDFs and builds quizzes in the background
 │   ├── chat.py             # Answers from one course's notes
+│   ├── coach.py            # Runs the study coach and saves its place
 │   └── settings.py         # Limits
 ├── rag/
 │   ├── ingest.py           # PDF loading, vision enrichment, chunking, pgvector upsert
@@ -104,6 +105,7 @@ coursenotes-rag/
 │   └── study/              # Study loop
 │       ├── quiz.py         # Builds questions and checks each one
 │       ├── grading.py      # Grades answers
+│       ├── coach.py        # Study coach graph (LangGraph)
 │       ├── progress.py     # Mastery, recommendations and plan status
 │       ├── schedule.py     # Spaced review (FSRS)
 │       ├── sections.py     # Splits files into sections
@@ -134,6 +136,7 @@ coursenotes-rag/
 | PDF storage    | Supabase Storage                             | Survives container restarts on Streamlit Cloud           |
 | LLM            | `openai/gpt-oss-120b` (Groq)                | Free tier, fast inference, strong instruction following  |
 | Agent          | `langchain` `create_agent`                   | Tool-based retrieval with conditional calling            |
+| Study coach    | `langgraph`                                  | Saved state, and a pause for the student's approval      |
 | UI             | `streamlit`                                  | Chat primitives built in, fast to iterate                |
 
 ---
@@ -146,6 +149,26 @@ coursenotes-rag/
 - **Grading:** multiple choice is graded by code and short answers by the model. "I disagree" overrules a grade, and "Bad question" removes a question.
 
 The error rate of the generated questions has not been measured yet. Tables named `study_*` are created in your database on first use. There are no accounts, so use this for yourself only. `DEMO_MODE=true` hides it.
+
+---
+
+## Study coach
+
+On the Plan screen, ask for something like "I have a midterm on Friday and an hour a day". It is a LangGraph graph:
+
+```
+gather -> advise -> check -> approve -> apply
+            ^         |         |
+            |--problems         |
+gather <--------- changes wanted
+```
+
+- **Advise** is the only agent. It chooses what to look up, with tools that can only read, and at most 6 model calls per draft.
+- **Check** is plain code. It sends back plans with unknown sections, days after the exam or excluded material, at most twice.
+- **Approve** pauses the graph until you accept some of the changes, ask for others or discard them. Its state is saved in Postgres, so this can be days later.
+- **Apply** saves only what you accepted.
+
+How good the plans are has not been measured yet.
 
 ---
 
@@ -183,7 +206,7 @@ An HTTP API with accounts, used by the web app. The Streamlit app doesn't use it
 - **Limits:** upload size, pages, courses and daily use per user, set in `api/settings.py`.
 - **Your data:** `GET /me/export` returns it and `DELETE /me` removes it, including PDFs and the sign-in.
 
-Tables named `api_*` are created on first use. There are no migrations yet, so a later change to a table needs a manual update.
+Tables named `api_*` and LangGraph's `checkpoint*` tables are created on first use. There are no migrations yet, so a later change to a table needs a manual update.
 
 ```bash
 docker compose up --build

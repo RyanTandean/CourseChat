@@ -84,6 +84,15 @@ annotations = Table(
     Column("created_at", DateTime, nullable=False),
 )
 
+plans = Table(
+    "study_plans", metadata,
+    Column("course", String, primary_key=True),
+    Column("request", Text, nullable=False),       # what the student asked the coach for
+    Column("summary", Text, nullable=False),
+    Column("days", JSON, nullable=False),          # [{day, steps: [{section_id, task, minutes}]}]
+    Column("created_at", DateTime, nullable=False),
+)
+
 # Supabase exposes public tables through its web API. With row-level security on and
 # no policies, that API returns nothing, while this app's own connection still works.
 def protect(table: Table) -> None:
@@ -334,6 +343,31 @@ def delete_annotation(course: str, annotation_id: int) -> bool:
         )).rowcount == 1
 
 
+# ── Study plan ───────────────────────────────────────────────────────────────
+
+def get_study_plan(course: str) -> dict | None:
+    """The approved plan, without sections that have been deleted since."""
+    rows = _rows(select(plans).where(plans.c.course == course))
+    if not rows:
+        return None
+    known = {s["id"] for s in list_sections(course)}
+    days = [{**d, "steps": [s for s in d["steps"] if s["section_id"] in known]} for d in rows[0]["days"]]
+    return {**rows[0], "days": [d for d in days if d["steps"]]}
+
+
+def set_study_plan(course: str, request: str, summary: str, days: list[dict]) -> None:
+    with engine().begin() as conn:
+        conn.execute(delete(plans).where(plans.c.course == course))
+        conn.execute(insert(plans).values(
+            course=course, request=request, summary=summary, days=days, created_at=utcnow(),
+        ))
+
+
+def delete_study_plan(course: str) -> None:
+    with engine().begin() as conn:
+        conn.execute(delete(plans).where(plans.c.course == course))
+
+
 def delete_study_data(course: str, source: str | None = None) -> None:
     """Delete everything stored for a course, or only for one of its files."""
     wanted = [sections.c.course == course]
@@ -351,3 +385,4 @@ def delete_study_data(course: str, source: str | None = None) -> None:
         ))
         if source is None:
             conn.execute(delete(courses).where(courses.c.course == course))
+            conn.execute(delete(plans).where(plans.c.course == course))

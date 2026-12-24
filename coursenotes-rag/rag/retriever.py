@@ -27,6 +27,12 @@ CONNECTION_STRING = os.getenv("SUPABASE_CONNECTION_STRING", "")
 embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
 # must match ingest.py — same model means same vector space
 
+def search(collection_name: str, query: str, count: int) -> list:
+    return PGVector(
+        connection=CONNECTION_STRING, embeddings=embeddings, collection_name=collection_name,
+    ).similarity_search(query, k=count)
+
+
 def build_chain(collection_name: str = "course_notes", course_name: str | None = None, marks=None):
     """marks: optional function (source, page) -> the student's marks on that page."""
     course_name = course_name or collection_name  # the name the model sees
